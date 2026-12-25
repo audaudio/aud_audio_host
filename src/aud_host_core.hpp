@@ -18,6 +18,7 @@
 #define AUD_HOST_CORE_HPP
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -94,6 +95,9 @@ class Core : public std::enable_shared_from_this<Core> {
               std::function<void(double, uint32_t)> format);
   // Hands over the unit, prepared for this format; null takes it away.
   void setUnit(std::shared_ptr<Unit> unit, double rate, uint32_t maxFrames);
+  // Waits until the thread took over what setUnit() gave, warmed up; false
+  // when it does not in time. From then on the node gets every note.
+  bool waitUntilTaken(int64_t timeoutNs);
   // Takes the unit away: the node is silent, the thread ends once the unit
   // lets it.
   void close();
@@ -161,7 +165,9 @@ class Core : public std::enable_shared_from_this<Core> {
 
   Core();
   void run();
-  void takeMail();
+  bool takeMail();
+  void warmUp();
+  void publish();
   void renderBlock();
   void followClock(uint32_t frames);
 
@@ -173,6 +179,9 @@ class Core : public std::enable_shared_from_this<Core> {
   std::function<void(Failure)> onFailed_;
   std::function<void(double, uint32_t)> onFormat_;
   std::unique_ptr<Mail> mail_;
+  uint64_t handed_ = 0;  // counts the units handed over, and those taken
+  uint64_t taken_ = 0;
+  std::condition_variable takenChanged_;
   // The audio thread may still read the buffers of an earlier format, so all
   // of them live as long as the core.
   std::vector<std::shared_ptr<Buffers>> buffers_;
@@ -204,6 +213,7 @@ class Core : public std::enable_shared_from_this<Core> {
   double rate_ = 0;
   uint32_t maxFrames_ = 0;
   uint32_t clockFrames_ = 0;
+  uint64_t fresh_ = 0;  // the unit taken over and not published yet
 };
 
 }  // namespace aud_host

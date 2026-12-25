@@ -14,6 +14,7 @@
 #include <stdlib.h>
 
 #include <algorithm>
+#include <chrono>
 #include <map>
 #include <thread>
 
@@ -40,6 +41,9 @@ mach_timebase_info_data_t timebase() {
 }
 
 const mach_timebase_info_data_t kTimebase = timebase();
+
+// The block that warms a unit up.
+constexpr uint32_t kWarmUpFrames = 128;
 
 // A unit that nobody renders is asked this often whether it is still there.
 constexpr int64_t kPingNs = 400'000'000;
@@ -115,10 +119,17 @@ void Core::setUnit(std::shared_ptr<Unit> unit, double rate,
   mail->maxFrames = maxFrames;
   {
     std::lock_guard<std::mutex> lock(mutex_);
+    handed_ += 1;
     buffers_.push_back(mail->buffers);
     mail_ = std::move(mail);
   }
   wake_.post();
+}
+
+bool Core::waitUntilTaken(int64_t timeoutNs) {
+  std::unique_lock<std::mutex> lock(mutex_);
+  return takenChanged_.wait_for(lock, std::chrono::nanoseconds(timeoutNs),
+                                [this] { return taken_ == handed_; });
 }
 
 void Core::close() {
@@ -228,7 +239,13 @@ void Core::run() {
   while (true) {
     wake_.wait();
     if (stop_.load(std::memory_order_acquire)) break;
-    takeMail();
+    if (takeMail()) {
+      // The first call into a plugin takes longer than a block allows: its
+      // process and the way there are cold. Nobody waits for this one.
+      workgroup.follow();
+      warmUp();
+    }
+    publish();
     if (done_.load(std::memory_order_relaxed) <
         asked_.load(std::memory_order_acquire)) {
       workgroup.follow();
@@ -246,21 +263,41 @@ void Core::run() {
   mail_ = nullptr;
 }
 
-void Core::takeMail() {
+// Takes over what the control side sent; whether that is a new unit.
+bool Core::takeMail() {
   std::lock_guard<std::mutex> lock(mutex_);
-  if (mail_ == nullptr) return;
+  if (mail_ == nullptr) return false;
   unit_ = std::move(mail_->unit);
   current_ = std::move(mail_->buffers);
   rate_ = mail_->rate;
   maxFrames_ = mail_->maxFrames;
   clockFrames_ = 0;
   mail_ = nullptr;
-  // Without a unit the node stays silent. The graph may have asked for
-  // another format meanwhile; the next unit is on its way then.
+  fresh_ = handed_;
+  return unit_ != nullptr;
+}
+
+void Core::warmUp() {
+  const uint32_t frames = std::min(maxFrames_, kWarmUpFrames);
+  if (unit_->render(nullptr, 0, frames, current_->left.data(),
+                    current_->right.data()) == Rendered::gone) {
+    fail(Failure::ended);
+  }
+}
+
+// Lets the node have the unit. Without one the node stays silent. The graph
+// may have asked for another format meanwhile; the next unit is on its way
+// then.
+void Core::publish() {
+  if (fresh_ == 0) return;
+  std::lock_guard<std::mutex> lock(mutex_);
   const bool fits = unit_ != nullptr && rate_ == wantedRate_ &&
                     maxFrames_ == wantedFrames_;
   if (fits) askedAt_.store(nowNs(), std::memory_order_relaxed);
   open_.store(fits, std::memory_order_release);
+  taken_ = fresh_;
+  fresh_ = 0;
+  takenChanged_.notify_all();
 }
 
 void Core::renderBlock() {

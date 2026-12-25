@@ -350,7 +350,9 @@ void Plugin::configure() {
   if (unit_ == nil || rate_ <= 0) return;
   const int32_t now = status();
   if (now != AUD_HOST_STATUS_LOADING && now != AUD_HOST_STATUS_READY) return;
-  if (!letGo()) return;  // it hangs; tick() says so
+  // While the format changes, nobody asks the unit for a block, so check() does
+  // not notice that it hangs.
+  if (!letGo()) return core_->fail(Failure::hangs);
   [unit_ deallocateRenderResources];
   prepare(rate_, frames_);
 }
@@ -402,6 +404,9 @@ void Plugin::prepare(double rate, uint32_t frames) {
   released_ = dispatch_semaphore_create(0);
   core_->setUnit(std::make_shared<AudioUnitSource>(unit_, mono, released_),
                  rate, frames);
+  if (!core_->waitUntilTaken(Core::kOfflineHangNs)) {
+    return core_->fail(Failure::hangs);
+  }
   readLatency();
   if (!first) return;
   initialState_ = nil;

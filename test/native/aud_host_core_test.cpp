@@ -58,6 +58,27 @@ AUD_TEST(a_core_renders_the_block_it_was_asked_for) {
   AUD_CHECK(rig.core->lateBlocks() == 0);
 }
 
+AUD_TEST(a_unit_is_warm_before_anybody_plays_it) {
+  Rig rig;
+  AUD_CHECK(rig.unit->renders == 1);
+  AUD_CHECK(rig.core->waitUntilTaken(0));
+  // One that takes its time is not there before it is done.
+  rig.unit->sleepNs = 50 * kMs;
+  rig.core->setUnit(rig.unit, 48000, 512);
+  AUD_CHECK(!rig.core->waitUntilTaken(kMs));
+  AUD_CHECK(rig.core->waitUntilTaken(1000 * kMs));
+  AUD_CHECK(rig.core->idle() && rig.unit->renders == 2);
+}
+
+AUD_TEST(a_unit_that_ends_while_it_warms_up_is_reported) {
+  Rig rig;
+  auto other = std::make_shared<FakeUnit>();
+  other->answer = Rendered::gone;
+  rig.core->setUnit(other, 48000, 512);
+  AUD_CHECK(eventually([&] { return rig.failure != 0; }));
+  AUD_CHECK(!rig.core->idle());
+}
+
 AUD_TEST(a_core_does_not_wait_beyond_the_deadline) {
   Rig rig;
   rig.unit->sleepNs = 100 * kMs;

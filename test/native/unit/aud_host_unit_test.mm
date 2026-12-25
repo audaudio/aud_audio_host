@@ -364,6 +364,22 @@ AUD_TEST(a_refused_warning_is_a_case_of_its_own) {
   AUD_CHECK(loadCode(nil, false) == AUD_HOST_ERROR_LOAD);
 }
 
+AUD_TEST(a_plugin_that_hangs_while_the_rate_changes_is_reported) {
+  Hosted hosted(kTest);
+  Graph graph;
+  graph.add(hosted);
+  AUD_CHECK(hosted.becomes(AUD_HOST_STATUS_READY));
+  graph.words[0] = {noteOn(2)};
+  graph.render();
+  AudPrepareInfo info{};
+  info.struct_size = sizeof(info);
+  info.sample_rate = 44100;
+  info.max_frames = 512;
+  type->vtable->prepare(graph.nodes[0], &info);
+  AUD_CHECK(hosted.becomes(AUD_HOST_STATUS_FAILED, 1.5));
+  AUD_CHECK(hosted.errorCode() == AUD_HOST_ERROR_HANGS);
+}
+
 AUD_TEST(units_of_version_2_come_and_go) {
   // Each load meets the end of the process that held the one before.
   for (int i = 0; i < 4; ++i) {

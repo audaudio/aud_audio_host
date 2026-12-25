@@ -1,22 +1,41 @@
 name: aud_audio_host_example
-description: "A new Flutter project."
+description: "Example of aud_audio_host: lists the instrument plugins of the device, plays one, shows its surface and keeps its state."
 publish_to: 'none'
-version: 0.1.0+1
+version: 1.0.0+1
 
 environment:
   sdk: ^3.14.0
+  flutter: ">=3.50.0"
 
 resolution: workspace
 
 dependencies:
   flutter:
     sdk: flutter
-  material_ui: ^1.1.0
+  aud_audio:
+    git:
+      url: git@github.com:audaudio/aud_audio.git
+      tag_pattern: "{{version}}"
+    version: ^1.2.0
   aud_audio_host:
     path: ../
+  aud_audio_io:
+    git:
+      url: git@github.com:audaudio/aud_audio_io.git
+      tag_pattern: "{{version}}"
+    version: ^1.2.0
+  material_ui: ^1.1.0
 
 dev_dependencies:
+  # The sampler that plays beside a plugin in the integration test.
+  aud_dsp_sampler:
+    git:
+      url: git@github.com:audaudio/aud_dsp_sampler.git
+      tag_pattern: "{{version}}"
+    version: ^1.0.1
   flutter_test:
+    sdk: flutter
+  integration_test:
     sdk: flutter
   flutter_lints: ^6.0.0
 

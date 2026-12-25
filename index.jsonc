@@ -1,0 +1,36 @@
+// @license
+// Copyright (c) Audanika. All Rights Reserved.
+//
+// Use of this source code is governed by terms that can be
+// found in the LICENSE file in the root of this package.
+
+{
+  // The package name, as declared in pubspec.yaml / package.json.
+  "name": "aud_audio_host",
+
+  // 1-2 sentence summary about this repo.
+  "summary": "Plugin host of the Audanika Audio Engine: AUv3 instruments on iOS and macOS, audio units of version 2 on macOS, as nodes aud.host.plugin of the graph.",
+
+  // 1-3 bullet points: the problem space.
+  "domain": [
+    "AudPluginCatalog: installed instruments from the registry, changes, mark for units macOS warns about; AudHostedPlugin: load out of process, status (loading, ready, refused, failed, closed), latency, state as bytes with the name of the plugin, last state after a crash, parameters in pages of 64, surface as window or sheet",
+    "Node aud.host.plugin (C++, Objective-C++): a real-time thread per plugin for the same block, no added latency, one wait of half a block for all plugins of a graph, UMP to MIDI 1.0, missed note offs and controllers made up for, device workgroup",
+    "Test instrument test/unit (AUv3) that ends, hangs and moves parameters on demand: scripts/test-unit.js registers it on a Mac or installs it in a simulator; native tests under ASan/UBSan and TSan: scripts/test-native.js"
+  ],
+
+  // The repos this one depends on and the repos depending on it.
+  // Keep the reason or the API behind each entry, not just the name.
+  "interfaces": {
+    // "<repo-a>": "why / API"
+    "uses": {
+      "aud_audio_core": "package dependency; ABI headers, UMP helpers",
+      "aud_audio_graph": "package dependency; AudGraph, AudNode, host api",
+      "aud_audio_io": "dev dependency; null device for live tests, workgroup of the device in the example",
+      "aud_audio": "the engine of the example",
+      "aud_dsp_sampler": "sampler in the integration test of the example"
+    },
+
+    // "<repo-b>": "why / API"
+    "usedBy": {}
+  }
+}

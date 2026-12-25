@@ -9,10 +9,8 @@
 ### Changed
 
 - Host audio units as nodes of the graph
+- Warm plugins up, add the example and the docs
 
-List the installed instruments: AUv3, and version 2 on a Mac
-Play a plugin on a real-time thread of its own, without latency
-Share one wait of half a block between all plugins of a graph
-Read, set and keep the state, page and set the parameters
-Show the surface in a window or a sheet
-Report a plugin that ended, hangs or was refused
+Render one silent block before a plugin is ready
+Example with an integration test on a Mac and in the simulator
+README, index and posts
