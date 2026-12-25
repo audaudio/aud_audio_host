@@ -2,8 +2,8 @@
 // that the files this project's DNA generated are unchanged. It writes
 // nothing; `gg dna build` applies DNA updates.
 
-import 'package:flutter_test/flutter_test.dart';
 import 'package:helix/helix.dart';
+import 'package:test/test.dart';
 
 void main() {
   test(
