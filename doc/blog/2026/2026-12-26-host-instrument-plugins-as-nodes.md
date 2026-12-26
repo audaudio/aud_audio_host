@@ -46,6 +46,10 @@ block for itself, two plugins that hang at once would take all of it.
 - A plugin that is late is not asked again until it comes back.
 - A note off that fell into that time would leave a note hanging. The node keeps
   the note offs and the last value of every controller and hands them over first.
+- The order counts. A registered controller is nothing without its selection, a
+  program belongs to the bank before it, and a reset of all controllers takes back
+  only what came before it. So the last values are handed over in the order in
+  which they came.
 
 ## Failure
 
@@ -55,6 +59,15 @@ block for itself, two plugins that hang at once would take all of it.
 - A dead plugin gives no state. The last one is kept and renewed after every
   change, with pauses, since the state of some plugins takes long.
 - A plugin created anew takes over the node of the one that failed.
+- A plugin may play on and still answer nothing. Every request has a limit, 8
+  seconds, or 30 for a state and the surface, and says then that the plugin hangs.
+  The plugin stays ready, because silencing one that plays would be the worse
+  fault. What waited behind the request is not done later.
+- macOS has a limit of its own: it ends a plugin that does not come back from a
+  call for 10 seconds, and gives an empty state. The host must not take the state
+  it kept before for the answer.
+- A plugin may report a value that is no number, or swap its whole list of
+  parameters. The first must not end the app, the second is news for it.
 
 ## What the tests found
 

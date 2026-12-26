@@ -215,6 +215,34 @@ AUD_TEST(a_note_that_ends_while_the_plugin_is_away_does_not_hang) {
             heard[0].bytes[1] == 0x3C && heard[0].offset == 0);
 }
 
+AUD_TEST(what_a_plugin_misses_while_it_loads_arrives_in_order) {
+  Engine engine;
+  NodeRig rig(engine, false);
+  rig.events.push_back([] {
+    const uint32_t range[2] = {0x40200000, 48u << 25};
+    return aud_event_ump(range, 2, 0, 0);
+  }());
+  rig.ump(0x20B00003);
+  rig.ump(0x20C00500);
+  rig.next();
+  // The transport stops meanwhile; the sound that was chosen stays chosen.
+  type->vtable->reset(rig.node, AUD_RESET_STOP);
+  rig.next();
+  rig.makeReady();
+  rig.ump(0x20903C64);
+  rig.next();
+  const auto heard = rig.unit->take();
+  AUD_CHECK(heard.size() == 16 + 4 + 2 + 1);
+  const uint8_t expected[][3] = {{0xB0, 101, 0}, {0xB0, 100, 0}, {0xB0, 6, 48},
+                                 {0xB0, 38, 0},  {0xB0, 0, 3},   {0xC0, 5, 0},
+                                 {0x90, 60, 100}};
+  for (size_t i = 0; i < 7 && heard.size() == 23; ++i) {
+    for (int b = 0; b < heard[16 + i].length; ++b) {
+      AUD_CHECK(heard[16 + i].bytes[b] == expected[i][b]);
+    }
+  }
+}
+
 AUD_TEST(an_offline_render_waits_for_the_plugin) {
   Engine engine;
   NodeRig rig(engine);

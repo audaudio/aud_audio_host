@@ -126,7 +126,12 @@ external void aud_host_plugin_restore(
 
 /// Requests. Each is answered once by AUD_HOST_EVENT_ANSWER with its token,
 /// also when the plugin fails meanwhile; aud_host_plugin_take_answer() has
-/// what it said.
+/// what it said. A plugin that does not come back is answered for with
+/// AUD_HOST_ERROR_HANGS, 8 seconds after the request, 30 for a state it is
+/// given and for its surface. That holds for what waits behind such a request
+/// as well, and what had not begun by then is not done later. macOS ends a unit
+/// that does not come back from a call for 10 seconds, which is
+/// AUD_HOST_ERROR_ENDED.
 @ffi.Native<ffi.Void Function(ffi.Pointer<AudHostPlugin>, ffi.Int64)>()
 external void aud_host_plugin_save(
   ffi.Pointer<AudHostPlugin> plugin,
@@ -182,7 +187,7 @@ external void aud_host_plugin_take_changes(
 
 /// Names the workgroup of the audio device that plays (os_workgroup_t); the
 /// threads of the plugins join it. NULL goes back to the default output of a
-/// Mac, and to none on iOS.
+/// Mac, and to none on iOS. Every device has its own.
 @ffi.Native<ffi.Void Function(ffi.Pointer<ffi.Void>)>()
 external void aud_host_set_workgroup(ffi.Pointer<ffi.Void> workgroup);
 
@@ -211,6 +216,8 @@ const int AUD_HOST_EVENT_ANSWER = 2;
 const int AUD_HOST_EVENT_CATALOG = 6;
 
 const int AUD_HOST_EVENT_PARAMS = 4;
+
+const int AUD_HOST_EVENT_PARAM_LIST = 7;
 
 const int AUD_HOST_EVENT_STATE = 3;
 

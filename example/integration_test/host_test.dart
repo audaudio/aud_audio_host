@@ -177,6 +177,27 @@ void main() {
     });
   }
 
+  testWidgets('a device that opens anew tells it by its start', (_) async {
+    final plugin = add();
+    await plugin.ready;
+    final told = <AudIoNotificationType>[];
+    final listening = engine.notifications.listen((n) => told.add(n.type));
+    addTearDown(listening.cancel);
+    // The device it plays on already: the format stays.
+    await engine.chooseOutput(engine.format.outputDeviceId);
+    await pause(300);
+    debugPrint('told: ${told.map((t) => t.name).join(', ')}');
+    expect(told, contains(AudIoNotificationType.started));
+    expect(told, isNot(contains(AudIoNotificationType.formatChanged)));
+    (engine.stream as AudIoStreamFfi).withWorkgroup((group) {
+      expect(group, isNot(nullptr));
+      AudAudioHostPackage.setWorkgroup(group);
+    });
+    engine.graph.sendEvent(plugin.node, note(64));
+    await pause(300);
+    if (measures) expect(plugin.lateBlocks, 0);
+  }, skip: !Platform.isMacOS);
+
   testWidgets('the surface opens and closes beside a sampler', (_) async {
     final plugin = add();
     await plugin.ready;

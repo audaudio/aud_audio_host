@@ -380,6 +380,268 @@ AUD_TEST(a_plugin_that_hangs_while_the_rate_changes_is_reported) {
   AUD_CHECK(hosted.errorCode() == AUD_HOST_ERROR_HANGS);
 }
 
+namespace {
+
+AUParameter* paramOf(AUValue low, AUValue high, AUValue value,
+                     AudioUnitParameterUnit unit, AudioUnitParameterOptions more,
+                     NSString* name = @"P") {
+  AUParameter* param = [AUParameterTree
+      createParameterWithIdentifier:@"p"
+                               name:name
+                            address:1
+                                min:low
+                                max:high
+                               unit:unit
+                           unitName:nil
+                              flags:kAudioUnitParameterFlag_IsReadable |
+                                    kAudioUnitParameterFlag_IsWritable | more
+                       valueStrings:nil
+                dependentParameters:nil];
+  static NSMutableArray* trees = [NSMutableArray array];
+  [trees addObject:[AUParameterTree createTreeWithChildren:@[ param ]]];
+  param.value = value;
+  return param;
+}
+
+NSDictionary* dictionaryOf(NSData* data) {
+  return [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+}
+
+}  // namespace
+
+AUD_TEST(a_parameter_that_is_no_number_can_still_be_told) {
+  const AUValue inf = INFINITY;
+  const AUValue most = std::numeric_limits<AUValue>::max();
+  const AudioUnitParameterUnit units[] = {kAudioUnitParameterUnit_Generic,
+                                          kAudioUnitParameterUnit_Indexed};
+  for (const auto [low, high] :
+       {std::pair<AUValue, AUValue>{0, 1}, {1, 100}, {-inf, inf}, {0, inf},
+        {-inf, 0}, {1, inf}, {NAN, 1}, {0, NAN}, {-most, most}, {1, 1}}) {
+    for (AUValue value : {AUValue(0.5), AUValue(NAN), inf, -inf}) {
+      for (AudioUnitParameterUnit unit : units) {
+        for (AudioUnitParameterOptions scale :
+             {0u, unsigned(kAudioUnitParameterFlag_DisplayLogarithmic)}) {
+          AUParameter* param = paramOf(low, high, value, unit, scale);
+          NSDictionary* told = describe(param);
+          const double at = [told[@"position"] doubleValue];
+          AUD_CHECK(std::isfinite(at) && at >= 0 && at <= 1);
+          AUD_CHECK([told[@"steps"] intValue] >= 0);
+          AUD_CHECK([NSJSONSerialization isValidJSONObject:told]);
+          for (double to : {0.0, 0.5, 1.0}) {
+            const AUValue set = valueAt(param, to);
+            // Without a usable range it stays where it is.
+            AUD_CHECK(std::isfinite(set) || !std::isfinite(param.value));
+          }
+        }
+      }
+    }
+  }
+  AUD_CHECK(std::isfinite(valueAt(paramOf(0, 1, 0.5, units[0], 0), NAN)));
+  // Half a character in a name.
+  const unichar half[] = {'a', 0xD800, 'b'};
+  NSDictionary* told = describe(paramOf(
+      0, 1, 0, units[0], 0, [NSString stringWithCharacters:half length:3]));
+  AUD_CHECK([NSJSONSerialization dataWithJSONObject:told
+                                            options:0
+                                              error:nil] != nil);
+  AUD_CHECK([told[@"name"] isEqualToString:@"a\uFFFDb"]);
+  NSString* piano = @"\U0001F3B9 1";
+  AUD_CHECK([describe(paramOf(0, 1, 0, units[0], 0, piano))[@"name"]
+      isEqualToString:piano]);
+}
+
+AUD_TEST(a_plugin_may_swap_its_list_of_parameters) {
+  Hosted hosted(kTest);
+  Graph graph;
+  graph.add(hosted);
+  AUD_CHECK(hosted.becomes(AUD_HOST_STATUS_READY));
+  const auto list = [&] {
+    return dictionaryOf(hosted.ask([](auto* p, int64_t t) {
+                               aud_host_plugin_params(p, t, 0, 64);
+                             }).second);
+  };
+  const auto set = [&](const char* id, double position) {
+    return hosted.ask([=](auto* p, int64_t t) {
+                   aud_host_plugin_set_param(p, t, id, position);
+                 }).first;
+  };
+  // The ids of the parameters that changed otherwise than by set().
+  const auto changed = [&] {
+    AudHostBytes bytes;
+    aud_host_plugin_take_changes(hosted.plugin, &bytes);
+    NSData* data = [NSData dataWithBytes:bytes.data length:bytes.size];
+    aud_host_free_bytes(&bytes);
+    return [dictionaryOf(data)[@"params"] valueForKey:@"id"];
+  };
+  AUD_CHECK([list()[@"total"] intValue] == 130);
+  AUD_CHECK(hosted.count(AUD_HOST_EVENT_PARAM_LIST, 0) == 0);
+  for (int round = 1; round <= 2; ++round) {
+    graph.words[0] = {noteOn(4)};
+    graph.render();
+    AUD_CHECK(eventually(
+        [&] { return hosted.count(AUD_HOST_EVENT_PARAM_LIST, 0) == round; }));
+    const bool other = round == 1;
+    AUD_CHECK([list()[@"total"] intValue] == (other ? 3 : 130));
+    (void)changed();
+    // The first of the other list moves its second.
+    AUD_CHECK(set(other ? "other0" : "g0.p1", 0.4) == AUD_HOST_OK);
+    AUD_CHECK(set(other ? "g0.p1" : "other0", 0.4) == AUD_HOST_ERROR_PARAM);
+    NSMutableSet* heard = [NSMutableSet set];
+    NSString* wanted = other ? @"other1" : @"g0.p0";
+    AUD_CHECK(eventually([&] {
+      [heard addObjectsFromArray:changed()];
+      return bool([heard containsObject:wanted]);
+    }));
+    AUD_CHECK(![heard containsObject:other ? @"other0" : @"g0.p1"]);
+  }
+  // A plugin that keeps its list tells of none.
+  Hosted steady(kSampler);
+  graph.add(steady);
+  AUD_CHECK(steady.becomes(AUD_HOST_STATUS_READY));
+  for (int i = 0; i < 3; ++i) {
+    steady.ask([](auto* p, int64_t t) { aud_host_plugin_params(p, t, 0, 9); });
+  }
+  AUD_CHECK(steady.count(AUD_HOST_EVENT_PARAM_LIST, 0) == 0);
+}
+
+AUD_TEST(a_plugin_that_answers_nothing_holds_up_nobody) {
+  const int64_t limit = answerNs, longLimit = longAnswerNs;
+  answerNs = 500'000'000;
+  longAnswerNs = 1'000'000'000;
+  Hosted hosted(kTest);
+  Graph graph;
+  graph.add(hosted);
+  AUD_CHECK(hosted.becomes(AUD_HOST_STATUS_READY));
+  const NSUInteger stateSize =
+      hosted.ask([](auto* p, int64_t t) { aud_host_plugin_save(p, t); })
+          .second.length;
+  AUD_CHECK(stateSize > 3 * 1024 * 1024);
+  // Plays while the plugin answers nothing for three seconds.
+  std::atomic<bool> hangs{false};
+  int silent = 0;
+  std::thread audio([&] {
+    graph.play(4.5, [&](int block) {
+      if (block % 187 == 0) graph.words[0] = {noteOn(60 + block / 187)};
+      if (block == 100) graph.words[0] = {noteOn(5)};
+      if (block == 120) hangs = true;
+      if (block > 60) silent = std::max(silent, graph.silentBlocks[0]);
+    });
+  });
+  AUD_CHECK(eventually([&] { return hangs.load(); }));
+  const int64_t start = nowNs();
+  const int64_t first = hosted.token + 1;
+  aud_host_plugin_save(hosted.plugin, first);
+  aud_host_plugin_params(hosted.plugin, first + 1, 0, 64);
+  aud_host_plugin_set_param(hosted.plugin, first + 2, "g0.p5", 0.75);
+  aud_host_plugin_show_surface(hosted.plugin, first + 3);
+  const uint8_t none = 0;
+  aud_host_plugin_restore(hosted.plugin, first + 4, &none, 1);
+  hosted.token += 5;
+  const auto answered = [&](int64_t token) {
+    return hosted.count(AUD_HOST_EVENT_ANSWER, token) == 1;
+  };
+  AUD_CHECK(eventually(
+      [&] { return answered(first) && answered(first + 1) && answered(first + 2); },
+      0.9));
+  AUD_CHECK(eventually(
+      [&] { return answered(first + 3) && answered(first + 4); }, 0.7));
+  std::printf("  answered after %lld ms", (nowNs() - start) / 1000000);
+  for (int i = 0; i < 5; ++i) {
+    AudHostBytes bytes;
+    aud_host_plugin_take_answer(hosted.plugin, first + i, &bytes);
+    AUD_CHECK(bytes.code == AUD_HOST_ERROR_HANGS && bytes.size == 0);
+    aud_host_free_bytes(&bytes);
+  }
+  // It still plays, so it is still ready, and its last state is there.
+  AUD_CHECK(hosted.status() == AUD_HOST_STATUS_READY);
+  AudHostBytes last;
+  aud_host_plugin_last_state(hosted.plugin, &last);
+  AUD_CHECK(last.size == stateSize);
+  aud_host_free_bytes(&last);
+  // Once it is back it answers again, and what was given up is not done.
+  std::this_thread::sleep_for(std::chrono::milliseconds(2300));
+  NSDictionary* list = dictionaryOf(hosted.ask([](auto* p, int64_t t) {
+                                           aud_host_plugin_params(p, t, 5, 1);
+                                         }).second);
+  AUD_CHECK([list[@"params"][0][@"position"] doubleValue] == 0);
+  AUD_CHECK(hosted.ask([](auto* p, int64_t t) { aud_host_plugin_save(p, t); })
+                .first == AUD_HOST_OK);
+  AUD_CHECK(hosted.count(AUD_HOST_EVENT_SURFACE, 1) == 0);
+  for (int i = 0; i < 5; ++i) AUD_CHECK(answered(first + i));
+  audio.join();
+  std::printf(", longest callback %lld us, silent blocks %d\n",
+              graph.longest / 1000, silent);
+  AUD_CHECK(graph.late == 0 && silent == 0);
+  answerNs = limit;
+  longAnswerNs = longLimit;
+}
+
+AUD_TEST(a_state_kept_before_is_no_answer_for_one_that_is_lost) {
+  const int64_t limit = answerNs;
+  answerNs = 20'000'000'000;  // so that macOS gives up first
+  {
+    Hosted hosted(kTest);
+    Graph graph;
+    graph.add(hosted);
+    AUD_CHECK(hosted.becomes(AUD_HOST_STATUS_READY));
+    graph.words[0] = {0x2090057F};
+    graph.render();
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    const auto [code, state] = hosted.ask(
+        [](auto* p, int64_t t) { aud_host_plugin_save(p, t); }, 12);
+    AUD_CHECK(code == AUD_HOST_ERROR_ENDED && state.length == 0);
+    AUD_CHECK(hosted.becomes(AUD_HOST_STATUS_FAILED, 1));
+    AudHostBytes last;
+    aud_host_plugin_last_state(hosted.plugin, &last);
+    AUD_CHECK(last.size > 3 * 1024 * 1024);
+    aud_host_free_bytes(&last);
+  }
+  answerNs = limit;
+  std::this_thread::sleep_for(std::chrono::seconds(2));
+}
+
+AUD_TEST(a_plugin_that_answers_nothing_can_be_closed) {
+  int64_t took = 0;
+  Graph graph;
+  {
+    Hosted hosted(kTest);
+    graph.add(hosted);
+    AUD_CHECK(hosted.becomes(AUD_HOST_STATUS_READY));
+    graph.words[0] = {noteOn(5)};
+    graph.render();
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    aud_host_plugin_save(hosted.plugin, 1);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    took = nowNs();
+  }
+  took = nowNs() - took;
+  AUD_CHECK(took < 100'000'000);
+  // The next tests get a plugin that answers.
+  std::this_thread::sleep_for(std::chrono::seconds(3));
+}
+
+AUD_TEST(a_plugin_that_never_takes_a_new_rate_is_reported) {
+  const int64_t longLimit = longAnswerNs;
+  longAnswerNs = 500'000'000;
+  Hosted hosted(kTest);
+  Graph graph;
+  graph.add(hosted);
+  AUD_CHECK(hosted.becomes(AUD_HOST_STATUS_READY));
+  graph.words[0] = {noteOn(5)};
+  graph.render();
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  aud_host_plugin_save(hosted.plugin, 1);
+  AudPrepareInfo info{};
+  info.struct_size = sizeof(info);
+  info.sample_rate = 44100;
+  info.max_frames = 512;
+  type->vtable->prepare(graph.nodes[0], &info);
+  AUD_CHECK(hosted.becomes(AUD_HOST_STATUS_FAILED, 1));
+  AUD_CHECK(hosted.errorCode() == AUD_HOST_ERROR_HANGS);
+  longAnswerNs = longLimit;
+  std::this_thread::sleep_for(std::chrono::seconds(3));
+}
+
 AUD_TEST(units_of_version_2_come_and_go) {
   // Each load meets the end of the process that held the one before.
   for (int i = 0; i < 4; ++i) {

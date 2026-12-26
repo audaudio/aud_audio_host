@@ -150,11 +150,26 @@ function build(platform) {
   fs.writeFileSync(stamp, digest);
 }
 
+// Waits until the registry says what it was told; it takes the news some time
+// after the call, and a removal that comes late takes back what follows it.
+function settle(listed) {
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (let i = 0; i < 100; i++) {
+    const { stdout } = spawnSync('pluginkit', ['-m', '-A', '-D', '-v'], {
+      encoding: 'utf8',
+    });
+    if (stdout.includes(id) === listed) return;
+    Atomics.wait(pause, 0, 0, 50);
+  }
+  throw new Error(`The test unit is ${listed ? 'not' : 'still'} registered`);
+}
+
 function register() {
   build('macos');
   const { app, appex } = layout('macos');
   run(lsregister, ['-f', app]);
   run('pluginkit', ['-a', appex]);
+  settle(true);
 }
 
 function unregister() {
@@ -163,6 +178,7 @@ function unregister() {
   // Both report an error for what is not registered.
   spawnSync('pluginkit', ['-r', appex]);
   spawnSync(lsregister, ['-u', app]);
+  settle(false);
 }
 
 function main() {

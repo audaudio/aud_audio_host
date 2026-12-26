@@ -7,7 +7,9 @@
 // An instrument made to be hosted by a test: a sine per note, 64 frames
 // late as its latency says, and a fault per note number. Note 1 ends the
 // process, note 2 sleeps two seconds inside the render, note 3 allocates
-// 100 MB. 130 parameters in 13 groups: it moves the first by itself every
+// 100 MB, note 4 swaps the parameter list for one of three parameters and
+// back, note 5 stops everything but the render for 3 s, or 12 s at full
+// velocity. 130 parameters in 13 groups: it moves the first by itself every
 // second, the second is the level, the third the share of a block that every
 // render takes, the last presses the button of the surface. A state of 3 MB
 // with the presses of that button in front.
@@ -45,6 +47,7 @@ public final class TestUnit: AUAudioUnit {
   private var outputs: AUAudioUnitBusArray!
   private var tree: AUParameterTree!
   private var values = [AUValue](repeating: 0, count: 130)
+  private var otherTree: AUParameterTree!
   private var timer: DispatchSourceTimer?
 
   /// Counts the presses of the button in the surface; part of the state.
@@ -67,7 +70,7 @@ public final class TestUnit: AUAudioUnit {
     let timer = DispatchSource.makeTimerSource(queue: .main)
     timer.schedule(deadline: .now() + 1, repeating: 1)
     timer.setEventHandler { [weak self] in
-      guard let first = self?.tree.parameter(withAddress: 0) else { return }
+      guard let first = self?.tree.parameter(withAddress: 0), first.maxValue == 1 else { return }
       first.value = first.value >= 1 ? 0 : min(1, first.value + 0.1)
     }
     timer.resume()
@@ -112,11 +115,32 @@ public final class TestUnit: AUAudioUnit {
     }
     tree.implementorValueProvider = { [weak self] p in self?.values[Int(p.address)] ?? 0 }
     tree.implementorStringFromValueCallback = { _, v in
-      String(format: "%.0f %%", (v?.pointee ?? 0) * 100)
+      testStick()
+      return String(format: "%.0f %%", (v?.pointee ?? 0) * 100)
     }
     tree.parameter(withAddress: 1)?.value = 0.5
     testFootprint = { [weak self] in
       self?.tree.parameter(withAddress: 127)?.value = AUValue($0 / 10_000)
+    }
+    // Its addresses are those of others in the first list.
+    otherTree = AUParameterTree.createTree(withChildren: (0..<3).map { i in
+      AUParameterTree.createParameter(
+        withIdentifier: "other\(i)", name: "Other \(i + 1)", address: AUParameterAddress(i),
+        min: 0, max: 10, unit: .generic, unitName: nil,
+        flags: [.flag_IsReadable, .flag_IsWritable], valueStrings: nil,
+        dependentParameters: nil)
+    })
+    // The second follows the first, so that a host hears of a change.
+    otherTree.implementorValueObserver = { [weak other = otherTree] p, v in
+      if p.address == 0 {
+        DispatchQueue.main.async { other?.parameter(withAddress: 1)?.value = v }
+      }
+    }
+    testSwap = { [weak self] in
+      guard let self else { return }
+      self.willChangeValue(forKey: "parameterTree")
+      swap(&self.tree, &self.otherTree)
+      self.didChangeValue(forKey: "parameterTree")
     }
   }
 
@@ -144,6 +168,7 @@ public final class TestUnit: AUAudioUnit {
 
   public override var fullState: [String: Any]? {
     get {
+      testStick()
       var state = super.fullState ?? [:]
       var data = Data(count: testStateBytes)
       data.withUnsafeMutableBytes { raw in
@@ -154,6 +179,7 @@ public final class TestUnit: AUAudioUnit {
       return state
     }
     set {
+      testStick()
       super.fullState = newValue
       if let data = newValue?["test"] as? Data, data.count == testStateBytes {
         willChangeValue(forKey: "presses")
@@ -236,6 +262,16 @@ nonisolated(unsafe) private var testTaken: [UnsafeMutableRawPointer] = []
 // Writes the memory of the process into parameter 127, as a part of 10,000 MB.
 nonisolated(unsafe) private var testFootprint: ((Double) -> Void)?
 
+// Until when whatever a host asks for hangs; the render goes on.
+nonisolated(unsafe) private var testStuckUntil = 0.0
+private func testStick() {
+  let left = testStuckUntil - CACurrentMediaTime()
+  if left > 0 { Thread.sleep(forTimeInterval: left) }
+}
+
+// Swaps the parameter list. [main]
+nonisolated(unsafe) private var testSwap: (() -> Void)?
+
 private func testMegabytes() -> Double {
   var info = task_vm_info_data_t()
   var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
@@ -266,6 +302,10 @@ private func testMidi(
         testTaken.append(memory)
         testFootprint?(testMegabytes())
       }
+    case 4: DispatchQueue.main.async { testSwap?() }
+    case 5:
+      testStuckUntil = CACurrentMediaTime() + (velocity < 127 ? 3 : 12)
+      DispatchQueue.main.async { testStick() }
     default:
       for v in 0..<testVoices where voices[v].note < 0 {
         voices[v] = TestVoice(

@@ -48,12 +48,21 @@ AUv3 at all, and the simulator does not tell**: it shows them anyway. Add it to
 ```
 
 The threads of the plugins run together with the audio thread once they know the
-workgroup of the device; a block with four plugins then takes a third less. Name
-it after the engine started and after every `formatChanged`:
+workgroup of the device; a block with four plugins then takes a third less.
+Another device has another one, also when the format stays, so name it after every
+`started` and `routeChanged`:
 
 ```dart
-final stream = engine.stream as AudIoStreamFfi; // aud_audio_ffi.dart
-stream.withWorkgroup(AudAudioHostPackage.setWorkgroup);
+engine.notifications
+    .where(
+      (n) =>
+          n.type == AudIoNotificationType.started ||
+          n.type == AudIoNotificationType.routeChanged,
+    )
+    .listen((_) {
+      final stream = engine.stream as AudIoStreamFfi; // aud_audio_ffi.dart
+      stream.withWorkgroup(AudAudioHostPackage.setWorkgroup);
+    });
 ```
 
 To play on in the background, the `Info.plist` names the mode `audio`:
@@ -116,7 +125,14 @@ await plugin.dispose();
   Created anew, the plugin makes macOS ask again
 - `saveState` and `restoreState` carry the name of the plugin; the bytes of
   another one are refused
-- `page`, `setParam` and `paramChanges` read, set and follow the parameters
+- `page`, `setParam` and `paramChanges` read, set and follow the parameters. A
+  plugin may swap the whole list, e.g. with a sound: `paramListChanges` says when
+  to read the pages again
+- Every request has an answer after 8 seconds at the latest, after 30 for
+  `restoreState` and `showSurface`. A plugin that takes longer throws
+  `AudPluginError.hangs` and stays `ready`, as it may still play. macOS ends a
+  plugin that does not come back from a call for 10 seconds, and it has failed
+  then; `lastState` can be read all the while
 - `latencyFrames` is what the plugin reports. An app may show it
 
 ## Limitations
@@ -163,7 +179,8 @@ sequenceDiagram
   twice the time they needed lately, so a plugin that hangs silences no healthy
   one
 - A plugin that is still busy is not asked again. What it misses meanwhile is
-  made up for: the note offs and the last value of every controller
+  made up for in its order: the note offs, the last value of every controller, a
+  registered one with its selection, and the program with its bank
 - A plugin that nobody renders is asked a few times a second whether it is still
   there
 - A dead plugin gives no state, so the last one is kept and renewed after every
@@ -172,8 +189,8 @@ sequenceDiagram
 ## Status
 
 Before 1.0: the API may change between minor versions. The tests host an
-instrument made for them, which ends, hangs and moves its parameters on demand
-(`test/unit`), and the instruments of macOS:
+instrument made for them, which ends, hangs, stops answering and swaps its
+parameters on demand (`test/unit`), and the instruments of macOS:
 
 ```bash
 node scripts/test-native.js          # without a plugin, two sanitizers

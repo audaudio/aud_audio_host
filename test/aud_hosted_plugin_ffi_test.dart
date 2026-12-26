@@ -320,6 +320,62 @@ void main() {
       expect(moved.name, 'Group 1 value 1');
     });
 
+    test('hears that the plugin swapped its parameters', () async {
+      final graph = createGraph();
+      final plugin = create(graph);
+      await plugin.ready;
+      final swapped = plugin.paramListChanges.first;
+      play(graph, plugin, 4);
+      render(graph, 256);
+      await swapped.timeout(const Duration(seconds: 2));
+      expect(await plugin.pageCount, 1);
+      final page = await plugin.page(0);
+      expect(page.map((p) => p.id), ['other0', 'other1', 'other2']);
+      final moved = plugin.paramChanges.firstWhere((p) => p.id == 'other1');
+      await plugin.setParam('other0', 0.5);
+      expect((await moved.timeout(const Duration(seconds: 2))).position, 0.5);
+    });
+
+    test('answers for a plugin that does not', () async {
+      final graph = createGraph();
+      final plugin = create(graph);
+      await plugin.ready;
+      final last = plugin.lastState!;
+      playLive(graph);
+      // Everything but its sound stops for 12 seconds.
+      graph
+        ..sendEvent(plugin.node, note(69))
+        ..sendEvent(
+          plugin.node,
+          AudEvent.fromWords(type: AUD_EVENT_UMP, words: [0x2090057F, 0, 0, 0]),
+        );
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      final watch = Stopwatch()..start();
+      final requests = [
+        plugin.saveState(),
+        plugin.page(0),
+        plugin.setParam('g0.p5', 1),
+      ];
+      await Future.wait([
+        for (final request in requests)
+          expectLater(request, throwsError(AudPluginError.hangs)),
+      ]);
+      expect(watch.elapsed, lessThan(const Duration(seconds: 9)));
+      // It still plays.
+      expect(plugin.status, AudHostedPluginStatus.ready);
+      expect(plugin.error, isNull);
+      expect(plugin.lateBlocks, 0);
+      // After 10 seconds in one call macOS ends it.
+      await plugin.statusChanges
+          .firstWhere((s) => s == AudHostedPluginStatus.failed)
+          .timeout(const Duration(seconds: 3));
+      expect(watch.elapsed, greaterThan(const Duration(seconds: 9)));
+      expect(plugin.error!.error, AudPluginError.ended);
+      expect(plugin.lastState, last);
+      // The next test gets a plugin that answers.
+      await Future<void>.delayed(const Duration(seconds: 2));
+    });
+
     test('hears of a crash and starts anew with the last state', () async {
       final graph = createGraph();
       final plugin = create(graph);

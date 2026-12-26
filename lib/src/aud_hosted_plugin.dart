@@ -40,6 +40,13 @@ import 'aud_plugin_param.dart';
 /// All plugins of one kind share a process, and so do all audio units of
 /// version 2: they fail together.
 ///
+/// What an app asks a plugin for has an answer after 8 seconds at the latest,
+/// after 30 for [restoreState] and [showSurface]. A plugin that takes longer
+/// throws an [AudPluginException] with [AudPluginError.hangs] and stays
+/// [AudHostedPluginStatus.ready]: it may still play, and it may answer the next
+/// time. macOS ends a plugin that does not come back from a single call for 10
+/// seconds; it has failed then. [lastState] can be read all the while.
+///
 /// An offline render waits for a plugin up to five seconds a block instead of
 /// a part of one. Run it beside the main thread: the system tells there that
 /// a plugin ended.
@@ -132,6 +139,10 @@ abstract interface class AudHostedPlugin {
   /// or by the plugin itself, at most ten times a second each.
   Stream<AudPluginParam> get paramChanges;
 
+  /// Tells that the plugin has another list of parameters, e.g. after a change
+  /// of its sound. The pages read before are void: read them again.
+  Stream<void> get paramListChanges;
+
   // ...........................................................................
   // Surface
 
@@ -139,7 +150,8 @@ abstract interface class AudHostedPlugin {
   bool get hasSurface;
 
   /// Shows the surface, as a sheet on iPhone and iPad and in a window on a
-  /// Mac; brings it to the front when it is there already.
+  /// Mac; brings it to the front when it is there already. One that comes too
+  /// late is not shown.
   Future<void> showSurface();
 
   /// Closes the surface.

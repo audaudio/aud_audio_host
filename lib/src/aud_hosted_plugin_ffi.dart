@@ -74,6 +74,7 @@ class AudHostedPluginFfi implements AudHostedPlugin {
       StreamController.broadcast();
   final StreamController<void> _states = StreamController.broadcast();
   final StreamController<AudPluginParam> _params = StreamController.broadcast();
+  final StreamController<void> _paramLists = StreamController.broadcast();
   final StreamController<bool> _surfaces = StreamController.broadcast();
   final Map<int, Completer<AudHostAnswer>> _requests = {};
   int _lastToken = 0;
@@ -173,6 +174,9 @@ class AudHostedPluginFfi implements AudHostedPlugin {
   @override
   Stream<AudPluginParam> get paramChanges => _params.stream;
 
+  @override
+  Stream<void> get paramListChanges => _paramLists.stream;
+
   // ...........................................................................
   @override
   bool get hasSurface =>
@@ -208,6 +212,7 @@ class AudHostedPluginFfi implements AudHostedPlugin {
       _statuses.close(),
       _states.close(),
       _params.close(),
+      _paramLists.close(),
       _surfaces.close(),
     ]);
   }
@@ -238,6 +243,8 @@ class AudHostedPluginFfi implements AudHostedPlugin {
           (out) => bindings.aud_host_plugin_take_changes(_pointer, out),
         );
         _paramsOf(changes).params.forEach(_params.add);
+      case bindings.AUD_HOST_EVENT_PARAM_LIST:
+        _paramLists.add(null);
       case bindings.AUD_HOST_EVENT_SURFACE:
         _surfaces.add(value == 1);
     }

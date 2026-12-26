@@ -42,14 +42,13 @@ class HostAppState extends State<HostApp> {
   Uint8List? _saved;
   String _news = '';
   late final StreamSubscription<void> _installed;
-  late final StreamSubscription<void> _formats;
+  late final StreamSubscription<void> _devices;
 
   @override
   void initState() {
     super.initState();
-    _joinDevice();
-    _formats = engine.notifications
-        .where((n) => n.type == AudIoNotificationType.formatChanged)
+    _devices = engine.notifications
+        .where((n) => _mayMove.contains(n.type))
         .listen((_) => _joinDevice());
     _installed = AudPluginCatalog.instance.changes.listen((_) => _list());
     unawaited(_list());
@@ -58,14 +57,21 @@ class HostAppState extends State<HostApp> {
   @override
   void dispose() {
     unawaited(_installed.cancel());
-    unawaited(_formats.cancel());
+    unawaited(_devices.cancel());
     unawaited(plugin?.dispose());
     engine.dispose();
     super.dispose();
   }
 
-  // The threads of the plugins run by the deadline of the device. A new device
-  // has another workgroup.
+  // What follows a device that was opened, whether or not the format is another,
+  // and another way out of it.
+  static const Set<AudIoNotificationType> _mayMove = {
+    AudIoNotificationType.started,
+    AudIoNotificationType.routeChanged,
+  };
+
+  // The threads of the plugins run by the deadline of the device. Another
+  // device has another workgroup.
   void _joinDevice() {
     final stream = engine.stream;
     if (stream is AudIoStreamFfi) {

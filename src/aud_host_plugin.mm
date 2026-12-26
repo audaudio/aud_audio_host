@@ -37,7 +37,9 @@ static NSArray<NSString*>* const kStateKeys =
   for (NSString* key in kStateKeys) {
     [unit addObserver:self forKeyPath:key options:0 context:nullptr];
   }
-  [unit addObserver:self forKeyPath:@"latency" options:0 context:nullptr];
+  for (NSString* key in @[ @"latency", @"parameterTree" ]) {
+    [unit addObserver:self forKeyPath:key options:0 context:nullptr];
+  }
   // Comes on iOS, was never seen on a Mac.
   _invalidation = [NSNotificationCenter.defaultCenter
       addObserverForName:(__bridge NSString*)
@@ -54,7 +56,9 @@ static NSArray<NSString*>* const kStateKeys =
   for (NSString* key in kStateKeys) {
     [_unit removeObserver:self forKeyPath:key];
   }
-  [_unit removeObserver:self forKeyPath:@"latency"];
+  for (NSString* key in @[ @"latency", @"parameterTree" ]) {
+    [_unit removeObserver:self forKeyPath:key];
+  }
   [NSNotificationCenter.defaultCenter removeObserver:_invalidation];
 }
 
@@ -66,6 +70,8 @@ static NSArray<NSString*>* const kStateKeys =
   if (plugin == nullptr) return;
   if ([key isEqualToString:@"latency"]) {
     plugin->latencyChanged();
+  } else if ([key isEqualToString:@"parameterTree"]) {
+    plugin->listChanged();
   } else {
     plugin->stateChanged();
   }
@@ -82,6 +88,9 @@ Loader loader =
                                           kAudioComponentInstantiation_LoadOutOfProcess
                             completionHandler:done];
     };
+
+std::atomic<int64_t> answerNs{8'000'000'000};
+std::atomic<int64_t> longAnswerNs{30'000'000'000};
 
 namespace {
 // userCanceledErr, which only the headers of macOS name.
@@ -247,10 +256,17 @@ void Plugin::load() {
       [weak](double rate, uint32_t frames) {
         auto self = weak.lock();
         if (self == nullptr) return;
+        {
+          std::lock_guard<std::mutex> lock(self->mutex_);
+          self->formats_ += 1;
+          self->formatBy_ = nowNs() + longAnswerNs;
+        }
         dispatch_async(self->queue_, ^{
           self->rate_ = rate;
           self->frames_ = frames;
           self->configure();
+          std::lock_guard<std::mutex> lock(self->mutex_);
+          self->formats_ -= 1;
         });
       });
   timer_ = dispatch_source_create(
@@ -436,19 +452,47 @@ bool Plugin::letGo() {
 void Plugin::observe() {
   std::weak_ptr<Plugin> weak = weak_from_this();
   observer_ = [[AudHostObserver alloc] initWithUnit:unit_ plugin:weak];
-  paramToken_ = [unit_.parameterTree
-      tokenByAddingParameterObserver:^(AUParameterAddress address, AUValue) {
-        if (auto self = weak.lock()) self->paramChanged(address);
-      }];
+  followList();
 }
 
 void Plugin::unobserve() {
   [observer_ stop];
   observer_ = nil;
-  if (paramToken_ != nullptr) {
-    [unit_.parameterTree removeParameterObserver:paramToken_];
-    paramToken_ = nullptr;
+  if (paramToken_ != nullptr) [list_ removeParameterObserver:paramToken_];
+  paramToken_ = nullptr;
+  list_ = nil;
+}
+
+// Observes the parameters the unit has now. A unit may swap them all, e.g.
+// with a sound; the ones before then belong to nobody. Every request looks as
+// well, so none meets a list whose news is still on its way. [queue_]
+void Plugin::followList() {
+  if (observer_ == nil) return;
+  AUParameterTree* list = unit_.parameterTree;
+  if (list == list_) return;
+  if (paramToken_ != nullptr) [list_ removeParameterObserver:paramToken_];
+  list_ = list;
+  std::weak_ptr<Plugin> weak = weak_from_this();
+  paramToken_ = [list
+      tokenByAddingParameterObserver:^(AUParameterAddress address, AUValue) {
+        if (auto self = weak.lock()) self->paramChanged(address);
+      }];
+  // Nobody has read a list yet.
+  if (status() == AUD_HOST_STATUS_LOADING) return;
+  {
+    // An address or an id may name another parameter now.
+    std::lock_guard<std::mutex> lock(mutex_);
+    changes_.clear();
+    [changed_ removeAllObjects];
   }
+  tell(AUD_HOST_EVENT_PARAM_LIST, 0);
+}
+
+void Plugin::listChanged() {
+  auto self = shared_from_this();
+  dispatch_async(queue_, ^{
+    self->followList();
+  });
 }
 
 // ............................................................................
@@ -459,31 +503,72 @@ void Plugin::unobserve() {
 void Plugin::tick() {
   const int64_t now = nowNs();
   core_->check(now);
+  giveUp(now);
   bool keep = false;
   bool tellState = false;
   std::set<AUParameterAddress> changes;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (status_ != AUD_HOST_STATUS_READY) return;
-    if (keepAt_ != 0 && now >= keepAt_) {
+    // Nothing piles up behind a unit that does not come back from a call.
+    if (keepAt_ != 0 && now >= keepAt_ && !keeping_) {
       keepAt_ = 0;
-      keep = true;
+      keep = keeping_ = true;
     }
     std::swap(tellState, stateMoved_);
-    changes.swap(changes_);
+    if (!telling_) {
+      changes.swap(changes_);
+      telling_ = !changes.empty();
+    }
   }
   if (tellState) tell(AUD_HOST_EVENT_STATE, 0);
   auto self = shared_from_this();
   if (!changes.empty()) {
     dispatch_async(queue_, ^{
       self->tellChanges(changes);
+      std::lock_guard<std::mutex> lock(self->mutex_);
+      self->telling_ = false;
     });
   }
   if (keep) {
     dispatch_async(queue_, ^{
       self->keepState();
+      std::lock_guard<std::mutex> lock(self->mutex_);
+      self->keeping_ = false;
     });
   }
+}
+
+// Answers the requests that waited too long. The plugin stays ready: it may
+// still play, and it may come back, e.g. after it loaded something large. Only
+// one that never took the rate of the graph has failed, for it is silent.
+void Plugin::giveUp(int64_t now) {
+  std::set<int64_t> over;
+  bool stuck = false;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (const auto& [token, by] : open_) {
+      if (now >= by) over.insert(token);
+    }
+    for (int64_t token : over) {
+      open_.erase(token);
+      answers_[token] = {AUD_HOST_ERROR_HANGS, nil,
+                         @"The plugin does not answer."};
+    }
+    stuck = status_ == AUD_HOST_STATUS_READY && formats_ > 0 &&
+            now >= formatBy_;
+  }
+  if (stuck) core_->fail(Failure::hangs);
+  if (over.empty()) return;
+  for (int64_t token : over) tell(AUD_HOST_EVENT_ANSWER, token);
+  auto self = shared_from_this();
+  dispatch_async(dispatch_get_main_queue(), ^{
+    // A surface nobody waits for any more must not pop up later.
+    if (over.count(self->surfaceToken_) == 0) return;
+    self->surfaceToken_ = 0;
+    [self->surface_ close];
+    self->surface_ = nil;
+  });
 }
 
 void Plugin::invalidated() { core_->fail(Failure::ended); }
@@ -500,7 +585,7 @@ void Plugin::failed(Failure failure) {
 }
 
 void Plugin::give(int32_t status, int32_t code, NSString* message) {
-  std::set<int64_t> open;
+  std::map<int64_t, int64_t> open;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     // Refused, failed and closed are final.
@@ -511,10 +596,12 @@ void Plugin::give(int32_t status, int32_t code, NSString* message) {
     status_ = status;
     error_ = {code, nil, message};
     if (status != AUD_HOST_STATUS_READY) open.swap(open_);
-    for (int64_t token : open) answers_[token] = {code, nil, message};
+    for (const auto& request : open) {
+      answers_[request.first] = {code, nil, message};
+    }
   }
   tell(AUD_HOST_EVENT_STATUS, status);
-  for (int64_t token : open) tell(AUD_HOST_EVENT_ANSWER, token);
+  for (const auto& request : open) tell(AUD_HOST_EVENT_ANSWER, request.first);
 }
 
 void Plugin::tell(int32_t event, int64_t value) {
@@ -553,12 +640,12 @@ Answer Plugin::lastState() {
 // ............................................................................
 // Requests
 
-bool Plugin::request(int64_t token) {
+bool Plugin::request(int64_t token, int64_t limitNs) {
   Answer refusal;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (status_ == AUD_HOST_STATUS_READY) {
-      open_.insert(token);
+      open_[token] = nowNs() + limitNs;
       return true;
     }
     refusal = {error_.code == AUD_HOST_OK ? AUD_HOST_ERROR_CLOSED
@@ -573,11 +660,24 @@ bool Plugin::request(int64_t token) {
 void Plugin::answer(int64_t token, Answer answer) {
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    // The plugin failed or closed meanwhile, which was the answer.
+    // The plugin failed or closed meanwhile, or took too long, which was the
+    // answer.
     if (open_.erase(token) == 0) return;
     answers_[token] = answer;
   }
   tell(AUD_HOST_EVENT_ANSWER, token);
+}
+
+bool Plugin::waits(int64_t token) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return open_.count(token) > 0;
+}
+
+void Plugin::run(int64_t token, void (^work)()) {
+  auto self = shared_from_this();
+  dispatch_async(queue_, ^{
+    if (self->waits(token)) work();
+  });
 }
 
 Answer Plugin::takeAnswer(int64_t token) {
@@ -592,12 +692,13 @@ Answer Plugin::takeAnswer(int64_t token) {
 // ............................................................................
 // State
 
-// Reads the state and keeps it: a unit that ended gives none. [queue_]
-void Plugin::keepState() {
+// A unit that ended gives none, nor does one that macOS cut off because it did
+// not come back: what was kept before is no answer for it. [queue_]
+int32_t Plugin::keepState() {
   const int64_t start = nowNs();
   NSDictionary* state = unit_.fullStateForDocument;
   // What a unit answers whose process is gone.
-  if (state.count == 0) return;
+  if (state.count == 0) return AUD_HOST_ERROR_ENDED;
   NSData* bytes = [NSPropertyListSerialization
       dataWithPropertyList:state
                     format:NSPropertyListBinaryFormat_v1_0
@@ -607,6 +708,7 @@ void Plugin::keepState() {
   if (bytes != nil) lastState_ = bytes;
   keptAt_ = nowNs();
   keepTook_ = keptAt_ - start;
+  return bytes != nil ? AUD_HOST_OK : AUD_HOST_ERROR_STATE;
 }
 
 // Notes the change; tick() tells of it, once for the several keys that a unit
@@ -626,18 +728,22 @@ void Plugin::keepSoon() {
 }
 
 void Plugin::save(int64_t token) {
-  if (!request(token)) return;
+  if (!request(token, answerNs)) return;
   auto self = shared_from_this();
-  dispatch_async(queue_, ^{
-    self->keepState();
-    self->answer(token, self->lastState());
+  run(token, ^{
+    const int32_t code = self->keepState();
+    if (code == AUD_HOST_OK) return self->answer(token, self->lastState());
+    self->answer(token, {code, nil,
+                         code == AUD_HOST_ERROR_ENDED
+                             ? @"The plugin ended."
+                             : @"The plugin gives no state that can be kept."});
   });
 }
 
 void Plugin::restore(int64_t token, NSData* state) {
-  if (!request(token)) return;
+  if (!request(token, longAnswerNs)) return;
   auto self = shared_from_this();
-  dispatch_async(queue_, ^{
+  run(token, ^{
     NSDictionary* full =
         [NSPropertyListSerialization propertyListWithData:state
                                                   options:0
@@ -671,15 +777,16 @@ void Plugin::readLatency() {
 // Parameters
 
 AUParameter* Plugin::paramOf(NSString* id) {
-  NSObject* named = [unit_.parameterTree valueForKeyPath:id];
+  NSObject* named = [list_ valueForKeyPath:id];
   return [named isKindOfClass:AUParameter.class] ? (AUParameter*)named : nil;
 }
 
 void Plugin::params(int64_t token, int32_t first, int32_t count) {
-  if (!request(token)) return;
+  if (!request(token, answerNs)) return;
   auto self = shared_from_this();
-  dispatch_async(queue_, ^{
-    NSArray<AUParameter*>* all = self->unit_.parameterTree.allParameters;
+  run(token, ^{
+    self->followList();
+    NSArray<AUParameter*>* all = self->list_.allParameters;
     const auto total = static_cast<int32_t>(all.count);
     NSMutableArray* items = [NSMutableArray array];
     for (int32_t i = std::max(0, first); i < std::min(total, first + count);
@@ -693,9 +800,10 @@ void Plugin::params(int64_t token, int32_t first, int32_t count) {
 }
 
 void Plugin::setParam(int64_t token, NSString* id, double position) {
-  if (!request(token)) return;
+  if (!request(token, answerNs)) return;
   auto self = shared_from_this();
-  dispatch_async(queue_, ^{
+  run(token, ^{
+    self->followList();
     AUParameter* param = nil;
     // A key path that names nothing throws.
     @try {
@@ -727,10 +835,12 @@ void Plugin::paramChanged(AUParameterAddress address) {
 // [queue_]
 void Plugin::tellChanges(const std::set<AUParameterAddress>& changes) {
   // Asks the plugin for its words before it takes the lock.
-  AUParameterTree* tree = unit_.parameterTree;
+  AUParameterTree* list = list_;
+  followList();
+  if (list != list_) return;  // the changes of parameters that are gone
   NSMutableDictionary* described = [NSMutableDictionary dictionary];
   for (AUParameterAddress address : changes) {
-    AUParameter* param = [tree parameterWithAddress:address];
+    AUParameter* param = [list parameterWithAddress:address];
     if (param != nil) described[param.keyPath] = describe(param);
   }
   bool first = false;
@@ -754,22 +864,28 @@ Answer Plugin::takeChanges() {
 // Surface
 
 void Plugin::showSurface(int64_t token) {
-  if (!request(token)) return;
+  if (!request(token, longAnswerNs)) return;
   auto self = shared_from_this();
   std::weak_ptr<Plugin> weak = self;
-  dispatch_async(queue_, ^{
+  run(token, ^{
     AUAudioUnit* unit = self->unit_;
     dispatch_async(dispatch_get_main_queue(), ^{
+      if (!self->waits(token)) return;
       if (self->surface_ != nil) {
         [self->surface_ raise];
         return self->answer(token, {});
       }
+      self->surfaceToken_ = token;
       self->surface_ = [AudHostSurface show:unit
           title:unit.audioUnitShortName ?: unit.audioUnitName ?: @""
           done:^(BOOL shown, NSString* message) {
             auto strong = weak.lock();
             if (strong == nullptr) return;
-            if (!shown) strong->surface_ = nil;
+            // Another one may be on its way after this was given up.
+            if (strong->surfaceToken_ == token) {
+              strong->surfaceToken_ = 0;
+              if (!shown) strong->surface_ = nil;
+            }
             strong->answer(token, {shown ? AUD_HOST_OK : AUD_HOST_ERROR_SURFACE,
                                    nil, message});
           }
@@ -784,9 +900,10 @@ void Plugin::showSurface(int64_t token) {
 }
 
 void Plugin::closeSurface(int64_t token) {
-  if (!request(token)) return;
+  if (!request(token, answerNs)) return;
   auto self = shared_from_this();
   dispatch_async(dispatch_get_main_queue(), ^{
+    if (!self->waits(token)) return;
     [self->surface_ close];
     self->answer(token, {});
   });

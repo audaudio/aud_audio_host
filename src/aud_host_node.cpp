@@ -160,7 +160,9 @@ class Node {
       const uint32_t from = midi.count();
       const uint32_t offset =
           std::min(event.sample_offset, context.frames - 1);
-      if (asks && toMidi1(event.words, offset, midi)) {
+      // Nothing overtakes what the plugin still has to hear.
+      const bool listens = asks && !ledger_.waiting();
+      if (listens && toMidi1(event.words, offset, midi)) {
         for (uint32_t k = from; k < midi.count(); ++k) ledger_.deliver(midi[k]);
         continue;
       }

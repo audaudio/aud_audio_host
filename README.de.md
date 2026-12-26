@@ -53,11 +53,20 @@ es nicht:
 
 Die Threads der Plugins laufen gemeinsam mit dem Audio-Thread, sobald sie die
 Workgroup des Geräts kennen; ein Block mit vier Plugins dauert dann ein Drittel
-kürzer. Nenne sie nach dem Start der Engine und nach jedem `formatChanged`:
+kürzer. Ein anderes Gerät hat eine andere, auch wenn das Format bleibt; nenne sie
+deshalb nach jedem `started` und `routeChanged`:
 
 ```dart
-final stream = engine.stream as AudIoStreamFfi; // aud_audio_ffi.dart
-stream.withWorkgroup(AudAudioHostPackage.setWorkgroup);
+engine.notifications
+    .where(
+      (n) =>
+          n.type == AudIoNotificationType.started ||
+          n.type == AudIoNotificationType.routeChanged,
+    )
+    .listen((_) {
+      final stream = engine.stream as AudIoStreamFfi; // aud_audio_ffi.dart
+      stream.withWorkgroup(AudAudioHostPackage.setWorkgroup);
+    });
 ```
 
 Um im Hintergrund weiterzuspielen, nennt die `Info.plist` den Modus `audio`:
@@ -124,7 +133,13 @@ await plugin.dispose();
 - `saveState` und `restoreState` tragen den Namen des Plugins; die Bytes eines
   anderen werden abgelehnt
 - `page`, `setParam` und `paramChanges` lesen, setzen und verfolgen die
-  Parameter
+  Parameter. Ein Plugin darf die ganze Liste austauschen, etwa mit einem Klang:
+  `paramListChanges` sagt, wann die Seiten neu zu lesen sind
+- Jede Anfrage hat nach spätestens 8 Sekunden eine Antwort, `restoreState` und
+  `showSurface` nach 30. Ein Plugin, das länger braucht, wirft
+  `AudPluginError.hangs` und bleibt `ready`, denn es spielt vielleicht noch. macOS
+  beendet ein Plugin, das 10 Sekunden lang nicht aus einem Aufruf zurückkommt; es
+  ist dann ausgefallen. `lastState` lässt sich die ganze Zeit lesen
 - `latencyFrames` ist, was das Plugin meldet. Eine App kann es anzeigen
 
 ## Grenzen
@@ -173,8 +188,9 @@ sequenceDiagram
   hinter ihm doppelt so viel Zeit, wie sie zuletzt brauchten; so bringt ein
   hängendes Plugin kein gesundes zum Schweigen
 - Ein Plugin, das noch beschäftigt ist, wird nicht wieder gefragt. Was es
-  inzwischen verpasst, wird nachgeholt: die Note-Offs und der letzte Wert jedes
-  Controllers
+  inzwischen verpasst, wird in seiner Reihenfolge nachgeholt: die Note-Offs, der
+  letzte Wert jedes Controllers, ein registrierter mit seiner Auswahl, und das
+  Programm mit seiner Bank
 - Ein Plugin, das niemand rendert, wird ein paar Mal je Sekunde gefragt, ob es
   noch da ist
 - Ein totes Plugin gibt keinen Zustand her; deshalb wird der letzte aufbewahrt und

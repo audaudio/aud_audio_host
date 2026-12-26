@@ -23,7 +23,8 @@ enum AudPluginError {
   /// The process of the plugin ended.
   ended(5),
 
-  /// The plugin does not come back from a call.
+  /// The plugin does not come back from a call. Thrown for a request while the
+  /// plugin is still ready, only that request took too long.
   hangs(6),
 
   /// The plugin is not ready, or it was disposed.

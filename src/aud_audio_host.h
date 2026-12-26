@@ -62,11 +62,13 @@ enum {
   AUD_HOST_ERROR_FORMAT = 4,
   // The process of the plugin ended.
   AUD_HOST_ERROR_ENDED = 5,
-  // The plugin does not come back from a call.
+  // The plugin does not come back from a call. As the answer to a request: it
+  // took too long; the plugin is still ready then, plays on if it can, and may
+  // answer the next one.
   AUD_HOST_ERROR_HANGS = 6,
   // The plugin is not ready, or it was closed.
   AUD_HOST_ERROR_CLOSED = 7,
-  // The state is none the plugin could have written.
+  // The state is none the plugin could have written, or none that can be kept.
   AUD_HOST_ERROR_STATE = 8,
   // The plugin has no surface, or there is no window to show it in.
   AUD_HOST_ERROR_SURFACE = 9,
@@ -88,6 +90,9 @@ enum {
   AUD_HOST_EVENT_SURFACE = 5,
   // The list of the installed plugins changed.
   AUD_HOST_EVENT_CATALOG = 6,
+  // The plugin has another list of parameters; what was read of the one before
+  // is void.
+  AUD_HOST_EVENT_PARAM_LIST = 7,
 };
 
 // Called from any thread, one call at a time, never after the listener was
@@ -113,7 +118,7 @@ AUD_EXPORT int32_t aud_audio_host_register(const AudHostApi* host);
 
 // Names the workgroup of the audio device that plays (os_workgroup_t); the
 // threads of the plugins join it. NULL goes back to the default output of a
-// Mac, and to none on iOS.
+// Mac, and to none on iOS. Every device has its own.
 AUD_EXPORT void aud_host_set_workgroup(void* workgroup);
 
 // ............................................................................
@@ -160,7 +165,12 @@ AUD_EXPORT void aud_host_plugin_last_state(AudHostPlugin* plugin,
 
 // Requests. Each is answered once by AUD_HOST_EVENT_ANSWER with its token,
 // also when the plugin fails meanwhile; aud_host_plugin_take_answer() has
-// what it said.
+// what it said. A plugin that does not come back is answered for with
+// AUD_HOST_ERROR_HANGS, 8 seconds after the request, 30 for a state it is
+// given and for its surface. That holds for what waits behind such a request
+// as well, and what had not begun by then is not done later. macOS ends a unit
+// that does not come back from a call for 10 seconds, which is
+// AUD_HOST_ERROR_ENDED.
 AUD_EXPORT void aud_host_plugin_save(AudHostPlugin* plugin, int64_t token);
 AUD_EXPORT void aud_host_plugin_restore(AudHostPlugin* plugin, int64_t token,
                                         const uint8_t* state, size_t size);

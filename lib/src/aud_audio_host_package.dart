@@ -46,7 +46,8 @@ abstract final class AudAudioHostPackage {
   /// On a Mac the workgroup of the default output is joined without a call.
   /// An app that plays on another device names that one's, on iPhone and iPad
   /// the one of its output unit (`kAudioOutputUnitProperty_OSWorkgroup`);
-  /// [nullptr] goes back.
+  /// [nullptr] goes back. Every device has its own: name it again whenever the
+  /// app plays on another one, also when the format stays.
   static void setWorkgroup(Pointer<Void> workgroup) =>
       bindings.aud_host_set_workgroup(workgroup);
 }

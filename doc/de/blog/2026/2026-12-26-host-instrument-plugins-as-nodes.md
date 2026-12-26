@@ -47,6 +47,10 @@ halben Block für sich, nähmen zwei gleichzeitig hängende Plugins den ganzen.
 - Ein Plugin, das zu spät ist, wird erst wieder gefragt, wenn es zurückkommt.
 - Ein Note-Off aus dieser Zeit ließe eine Note hängen. Der Knoten merkt sich die
   Note-Offs und den letzten Wert jedes Controllers und übergibt sie zuerst.
+- Die Reihenfolge zählt. Ein registrierter Controller ist ohne seine Auswahl
+  nichts, ein Programm gehört zur Bank davor, und ein Zurücksetzen aller
+  Controller nimmt nur zurück, was vorher kam. Deshalb werden die letzten Werte in
+  der Reihenfolge übergeben, in der sie kamen.
 
 ## Ausfall
 
@@ -59,6 +63,17 @@ halben Block für sich, nähmen zwei gleichzeitig hängende Plugins den ganzen.
   jeder Änderung erneuert, mit Pausen, weil der Zustand mancher Plugins lange
   dauert.
 - Ein neu angelegtes Plugin übernimmt den Knoten des ausgefallenen.
+- Ein Plugin kann weiterspielen und trotzdem nichts beantworten. Jede Anfrage hat
+  eine Grenze, 8 Sekunden, oder 30 für einen Zustand und die Oberfläche, und sagt
+  dann, dass das Plugin hängt. Das Plugin bleibt bereit, denn eines zum Schweigen
+  zu bringen, das spielt, wäre der schlimmere Fehler. Was hinter der Anfrage
+  wartete, wird nicht nachgeholt.
+- macOS hat eine eigene Grenze: Es beendet ein Plugin, das 10 Sekunden lang nicht
+  aus einem Aufruf zurückkommt, und liefert einen leeren Zustand. Der Host darf den
+  vorher aufbewahrten nicht für die Antwort halten.
+- Ein Plugin kann einen Wert melden, der keine Zahl ist, oder seine ganze
+  Parameterliste austauschen. Das Erste darf die App nicht beenden, das Zweite
+  erfährt sie.
 
 ## Was die Tests gefunden haben
 

@@ -14,6 +14,8 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <Foundation/Foundation.h>
 
+#include <atomic>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -47,6 +49,14 @@ bool lostHelper(NSError* error);
 using Loader = void (^)(AudioComponentDescription,
                         void (^)(AUAudioUnit*, NSError*));
 extern Loader loader;
+
+// How long a plugin may take for a request, and for one that may load much: a
+// state it is given, or its surface. The first is shorter than the 10 seconds
+// after which macOS cuts off a unit that does not come back from a call, so an
+// app hears of it while the plugin still plays. Counted from the request on, so one that
+// waits behind another is answered as well. Replaced by tests.
+extern std::atomic<int64_t> answerNs;
+extern std::atomic<int64_t> longAnswerNs;
 
 // An answer to a request.
 struct Answer {
@@ -83,6 +93,7 @@ class Plugin : public std::enable_shared_from_this<Plugin> {
   // What the observers of the unit tell. [any thread]
   void stateChanged();
   void latencyChanged();
+  void listChanged();
   void surfaceChanged(bool shown);
   void invalidated();
 
@@ -95,9 +106,11 @@ class Plugin : public std::enable_shared_from_this<Plugin> {
   bool letGo();
   void observe();
   void unobserve();
+  void followList();
   void tick();
   void readLatency();
-  void keepState();
+  // Reads the state and keeps it; why there is none if so.
+  int32_t keepState();
   void keepSoon();
   void paramChanged(AUParameterAddress address);
   void tellChanges(const std::set<AUParameterAddress>& changes);
@@ -105,9 +118,13 @@ class Plugin : public std::enable_shared_from_this<Plugin> {
   void failed(Failure failure);
   void give(int32_t status, int32_t code, NSString* message);
   void tell(int32_t event, int64_t value);
-  // Notes a request; false when the plugin cannot take one, which is the
-  // answer then.
-  bool request(int64_t token);
+  // Notes a request, which gets an answer after `limitNs` at the latest; false
+  // when the plugin cannot take one, which is the answer then.
+  bool request(int64_t token, int64_t limitNs);
+  // Runs a request on the queue, unless it was given up while it waited there.
+  void run(int64_t token, void (^work)());
+  bool waits(int64_t token);
+  void giveUp(int64_t now);
   void answer(int64_t token, Answer answer);
 
   const std::shared_ptr<Core> core_;
@@ -120,6 +137,7 @@ class Plugin : public std::enable_shared_from_this<Plugin> {
   int attempts_ = 1;
   NSData* initialState_;
   id observer_ = nil;
+  AUParameterTree* list_ = nil;  // the one that is observed
   AUParameterObserverToken paramToken_ = nullptr;
   dispatch_semaphore_t released_ = nil;
   double rate_ = 0;
@@ -127,6 +145,7 @@ class Plugin : public std::enable_shared_from_this<Plugin> {
 
   // [main]
   AudHostSurface* surface_ = nil;
+  int64_t surfaceToken_ = 0;  // the request while the surface is on its way
 
   std::mutex mutex_;
   int32_t status_ = AUD_HOST_STATUS_LOADING;
@@ -137,7 +156,12 @@ class Plugin : public std::enable_shared_from_this<Plugin> {
   int64_t keepAt_ = 0;   // when to read the state again; 0: no need
   int64_t keptAt_ = 0;
   int64_t keepTook_ = 0;
-  std::set<int64_t> open_;
+  std::map<int64_t, int64_t> open_;  // the requests, and when they are over
+  int formats_ = 0;                  // rates the unit has not yet taken
+  int64_t formatBy_ = 0;             // when it has to have
+  // Whether these wait on the queue: once is enough.
+  bool keeping_ = false;
+  bool telling_ = false;
   std::unordered_map<int64_t, Answer> answers_;
   bool stateMoved_ = false;
   std::set<AUParameterAddress> changes_;         // since the last tick
