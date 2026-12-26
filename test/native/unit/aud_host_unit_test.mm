@@ -533,7 +533,7 @@ AUD_TEST(a_plugin_that_answers_nothing_holds_up_nobody) {
   aud_host_plugin_save(hosted.plugin, first);
   aud_host_plugin_params(hosted.plugin, first + 1, 0, 64);
   aud_host_plugin_set_param(hosted.plugin, first + 2, "g0.p5", 0.75);
-  aud_host_plugin_show_surface(hosted.plugin, first + 3);
+  aud_host_plugin_show_surface(hosted.plugin, first + 3, nullptr);
   const uint8_t none = 0;
   aud_host_plugin_restore(hosted.plugin, first + 4, &none, 1);
   hosted.token += 5;
@@ -693,6 +693,12 @@ static NSWindow* surfaceWindow() {
   return found;
 }
 
+static NSString* titleOf(NSWindow* window) {
+  __block NSString* title = nil;
+  dispatch_sync(dispatch_get_main_queue(), ^{ title = [window.title copy]; });
+  return title;
+}
+
 AUD_TEST(the_surface_opens_and_a_person_closes_it) {
   Hosted hosted(kTest);
   Graph graph;
@@ -701,15 +707,26 @@ AUD_TEST(the_surface_opens_and_a_person_closes_it) {
   AUD_CHECK(aud_host_plugin_has_surface(hosted.plugin) == 1);
   std::thread user([&] {
     const auto show = [](auto* p, int64_t t) {
-      aud_host_plugin_show_surface(p, t);
+      aud_host_plugin_show_surface(p, t, nullptr);
     };
     AUD_CHECK(hosted.ask(show).first == AUD_HOST_OK);
     NSWindow* window = surfaceWindow();
-    AUD_CHECK(window != nil && window.title.length > 0);
+    AUD_CHECK(window != nil);
+    // Without a title the name of the plugin stands there.
+    NSString* name = titleOf(window);
+    AUD_CHECK(name.length > 0);
     AUD_CHECK(hosted.count(AUD_HOST_EVENT_SURFACE, 1) == 1);
     // Asked for again, it is the same window.
     AUD_CHECK(hosted.ask(show).first == AUD_HOST_OK);
     AUD_CHECK(surfaceWindow() == window);
+    // Under another title, too, which it takes.
+    AUD_CHECK(hosted.ask([](auto* p, int64_t t) {
+                       aud_host_plugin_show_surface(p, t, "Pad – Größe");
+                     }).first == AUD_HOST_OK);
+    AUD_CHECK(surfaceWindow() == window);
+    AUD_CHECK([titleOf(window) isEqualToString:@"Pad – Größe"]);
+    AUD_CHECK(hosted.ask(show).first == AUD_HOST_OK);
+    AUD_CHECK([titleOf(window) isEqualToString:name]);
     usleep(300'000);
     dispatch_sync(dispatch_get_main_queue(), ^{ [window performClose:nil]; });
     AUD_CHECK(eventually(
@@ -733,6 +750,20 @@ AUD_TEST(the_surface_opens_and_a_person_closes_it) {
   AUD_CHECK(graph.late == 0 && worst == 0);
 }
 
+AUD_TEST(the_surface_appears_under_the_title_asked_for_last) {
+  Hosted hosted(kTest);
+  Graph graph;
+  graph.add(hosted);
+  AUD_CHECK(hosted.becomes(AUD_HOST_STATUS_READY));
+  // The second one comes while the plugin still makes its surface.
+  aud_host_plugin_show_surface(hosted.plugin, ++hosted.token, "Pad");
+  AUD_CHECK(hosted.ask([](auto* p, int64_t t) {
+                     aud_host_plugin_show_surface(p, t, "Bass");
+                   }).first == AUD_HOST_OK);
+  AUD_CHECK(eventually([&] { return surfaceWindow() != nil; }));
+  AUD_CHECK([titleOf(surfaceWindow()) isEqualToString:@"Bass"]);
+}
+
 AUD_TEST(the_surface_goes_with_its_plugin) {
   {
     Hosted hosted(kTest);
@@ -740,9 +771,10 @@ AUD_TEST(the_surface_goes_with_its_plugin) {
     graph.add(hosted);
     AUD_CHECK(hosted.becomes(AUD_HOST_STATUS_READY));
     AUD_CHECK(hosted.ask([](auto* p, int64_t t) {
-                       aud_host_plugin_show_surface(p, t);
+                       aud_host_plugin_show_surface(p, t, "Bass");
                      }).first == AUD_HOST_OK);
-    AUD_CHECK(surfaceWindow() != nil);
+    // It opens under its title.
+    AUD_CHECK([titleOf(surfaceWindow()) isEqualToString:@"Bass"]);
   }
   AUD_CHECK(eventually([&] { return surfaceWindow() == nil; }));
 }

@@ -181,8 +181,10 @@ AUD_EXPORT void aud_host_plugin_params(AudHostPlugin* plugin, int64_t token,
 // Sets the parameter `id` to a place from 0 to 1.
 AUD_EXPORT void aud_host_plugin_set_param(AudHostPlugin* plugin, int64_t token,
                                           const char* id, double position);
+// Shows the surface under `title`, or under the name of the plugin for null.
+// One that is there already takes the title and comes to the front.
 AUD_EXPORT void aud_host_plugin_show_surface(AudHostPlugin* plugin,
-                                             int64_t token);
+                                             int64_t token, const char* title);
 AUD_EXPORT void aud_host_plugin_close_surface(AudHostPlugin* plugin,
                                               int64_t token);
 AUD_EXPORT void aud_host_plugin_take_answer(AudHostPlugin* plugin,

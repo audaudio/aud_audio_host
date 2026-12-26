@@ -133,6 +133,8 @@ await plugin.dispose();
   `AudPluginError.hangs` and stays `ready`, as it may still play. macOS ends a
   plugin that does not come back from a call for 10 seconds, and it has failed
   then; `lastState` can be read all the while
+- `showSurface(title: 'Bass – FM8')` titles the window or the sheet, so two of one
+  plugin can be told apart. Without a title the name of the plugin stands there
 - `latencyFrames` is what the plugin reports. An app may show it
 
 ## Limitations

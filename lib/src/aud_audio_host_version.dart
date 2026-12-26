@@ -9,4 +9,4 @@
 // coverage:ignore-file
 
 /// The version of the `aud_audio_host` package.
-const String audAudioHostVersion = '0.1.0';
+const String audAudioHostVersion = '0.1.1';

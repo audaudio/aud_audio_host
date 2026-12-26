@@ -863,7 +863,7 @@ Answer Plugin::takeChanges() {
 // ............................................................................
 // Surface
 
-void Plugin::showSurface(int64_t token) {
+void Plugin::showSurface(int64_t token, NSString* title) {
   if (!request(token, longAnswerNs)) return;
   auto self = shared_from_this();
   std::weak_ptr<Plugin> weak = self;
@@ -871,13 +871,15 @@ void Plugin::showSurface(int64_t token) {
     AUAudioUnit* unit = self->unit_;
     dispatch_async(dispatch_get_main_queue(), ^{
       if (!self->waits(token)) return;
+      NSString* above = title
+          ?: unit.audioUnitShortName ?: unit.audioUnitName ?: @"";
       if (self->surface_ != nil) {
-        [self->surface_ raise];
+        [self->surface_ raise:above];
         return self->answer(token, {});
       }
       self->surfaceToken_ = token;
       self->surface_ = [AudHostSurface show:unit
-          title:unit.audioUnitShortName ?: unit.audioUnitName ?: @""
+          title:above
           done:^(BOOL shown, NSString* message) {
             auto strong = weak.lock();
             if (strong == nullptr) return;

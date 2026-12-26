@@ -154,10 +154,19 @@ external void aud_host_plugin_set_param(
   double position,
 );
 
-@ffi.Native<ffi.Void Function(ffi.Pointer<AudHostPlugin>, ffi.Int64)>()
+/// Shows the surface under `title`, or under the name of the plugin for null.
+/// One that is there already takes the title and comes to the front.
+@ffi.Native<
+  ffi.Void Function(
+    ffi.Pointer<AudHostPlugin>,
+    ffi.Int64,
+    ffi.Pointer<ffi.Char>,
+  )
+>()
 external void aud_host_plugin_show_surface(
   ffi.Pointer<AudHostPlugin> plugin,
   int token,
+  ffi.Pointer<ffi.Char> title,
 );
 
 @ffi.Native<ffi.Int32 Function(ffi.Pointer<AudHostPlugin>)>()
