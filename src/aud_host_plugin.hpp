@@ -85,7 +85,7 @@ class Plugin : public std::enable_shared_from_this<Plugin> {
   void restore(int64_t token, NSData* state);
   void params(int64_t token, int32_t first, int32_t count);
   void setParam(int64_t token, NSString* id, double position);
-  void showSurface(int64_t token);
+  void showSurface(int64_t token, NSString* title);
   void closeSurface(int64_t token);
   Answer takeAnswer(int64_t token);
   Answer takeChanges();
@@ -192,7 +192,9 @@ NSArray<NSDictionary*>* installed();
                title:(NSString*)title
                 done:(void (^)(BOOL shown, NSString* message))done
              changed:(void (^)(BOOL shown))changed;
-- (void)raise;
+// Brings the surface to the front, under `title`. One the plugin still makes
+// appears under it.
+- (void)raise:(NSString*)title;
 - (void)close;
 @end
 

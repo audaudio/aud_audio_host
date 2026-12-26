@@ -24,6 +24,7 @@
 @implementation AudHostSurface {
   AUAudioUnit* _unit;
   void (^_changed)(BOOL);
+  NSString* _title;
   BOOL _gone;
 #if TARGET_OS_OSX
   NSWindow* _window;
@@ -38,6 +39,7 @@
              changed:(void (^)(BOOL))changed {
   AudHostSurface* surface = [[AudHostSurface alloc] init];
   surface->_unit = unit;
+  surface->_title = [title copy];
   surface->_changed = [changed copy];
   [unit requestViewControllerWithCompletionHandler:^(
             AUViewControllerBase* controller) {
@@ -48,7 +50,7 @@
         surface->_gone = YES;
         return done(NO, @"The plugin has no surface.");
       }
-      NSString* error = [surface present:controller title:title];
+      NSString* error = [surface present:controller];
       if (error != nil) {
         surface->_gone = YES;
         return done(NO, error);
@@ -69,12 +71,11 @@
 
 #if TARGET_OS_OSX
 
-- (NSString*)present:(NSViewController*)controller title:(NSString*)title {
+- (NSString*)present:(NSViewController*)controller {
   NSSize size = controller.preferredContentSize;
   if (size.width < 1 || size.height < 1) size = controller.view.frame.size;
   if (size.width < 1 || size.height < 1) size = NSMakeSize(640, 400);
   _window = [NSWindow windowWithContentViewController:controller];
-  _window.title = title;
   _window.releasedWhenClosed = NO;
   _window.styleMask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                       NSWindowStyleMaskMiniaturizable |
@@ -82,11 +83,13 @@
   _window.delegate = self;
   [_window setContentSize:size];
   [_window center];
-  [self raise];
+  [self raise:_title];
   return nil;
 }
 
-- (void)raise {
+- (void)raise:(NSString*)title {
+  _title = [title copy];
+  _window.title = _title;
   [_window makeKeyAndOrderFront:nil];
 }
 
@@ -107,7 +110,7 @@
 
 #else
 
-- (NSString*)present:(UIViewController*)controller title:(NSString*)title {
+- (NSString*)present:(UIViewController*)controller {
   UIViewController* top = nil;
   for (UIScene* scene in UIApplication.sharedApplication.connectedScenes) {
     if (![scene isKindOfClass:UIWindowScene.class]) continue;
@@ -117,7 +120,6 @@
   }
   while (top.presentedViewController != nil) top = top.presentedViewController;
   if (top == nil) return @"There is no window to show the surface in.";
-  controller.title = title;
   controller.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
       initWithBarButtonSystemItem:UIBarButtonSystemItemDone
                            target:self
@@ -128,11 +130,15 @@
   // The knobs of a plugin are turned with the gesture that would pull the
   // sheet down.
   _sheet.modalInPresentation = YES;
+  [self raise:_title];
   [top presentViewController:_sheet animated:YES completion:nil];
   return nil;
 }
 
-- (void)raise {
+// A sheet lies in front already.
+- (void)raise:(NSString*)title {
+  _title = [title copy];
+  _sheet.viewControllers.firstObject.title = _title;
 }
 
 - (void)close {

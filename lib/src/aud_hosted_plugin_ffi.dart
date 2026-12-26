@@ -183,7 +183,15 @@ class AudHostedPluginFfi implements AudHostedPlugin {
       !_closed && bindings.aud_host_plugin_has_surface(_pointer) == 1;
 
   @override
-  Future<void> showSurface() => _ask(bindings.aud_host_plugin_show_surface);
+  Future<void> showSurface({String? title}) => _ask(
+    (plugin, token) => using(
+      (arena) => bindings.aud_host_plugin_show_surface(
+        plugin,
+        token,
+        title == null ? nullptr : title.toNativeUtf8(allocator: arena).cast(),
+      ),
+    ),
+  );
 
   @override
   Future<void> closeSurface() => _ask(bindings.aud_host_plugin_close_surface);

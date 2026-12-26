@@ -152,7 +152,11 @@ abstract interface class AudHostedPlugin {
   /// Shows the surface, as a sheet on iPhone and iPad and in a window on a
   /// Mac; brings it to the front when it is there already. One that comes too
   /// late is not shown.
-  Future<void> showSurface();
+  ///
+  /// - [title] stands above it, e.g. what the plugin plays, to tell two
+  ///   windows of one plugin apart; the name of the plugin without it. A
+  ///   surface that is there takes the new one
+  Future<void> showSurface({String? title});
 
   /// Closes the surface.
   Future<void> closeSurface();

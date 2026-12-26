@@ -164,9 +164,10 @@ void aud_host_plugin_set_param(AudHostPlugin* plugin, int64_t token,
   }
 }
 
-void aud_host_plugin_show_surface(AudHostPlugin* plugin, int64_t token) {
+void aud_host_plugin_show_surface(AudHostPlugin* plugin, int64_t token,
+                                  const char* title) {
   @autoreleasepool {
-    plugin->plugin->showSurface(token);
+    plugin->plugin->showSurface(token, title == nullptr ? nil : textOf(title));
   }
 }
 

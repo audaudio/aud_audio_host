@@ -466,6 +466,8 @@ void main() {
       expect(plugin.hasSurface, isTrue);
       final seen = plugin.surfaceChanges.take(2).toList();
       await plugin.showSurface();
+      // It is there, so it only takes the title.
+      await plugin.showSurface(title: 'Pad – Größe');
       await plugin.closeSurface();
       expect(await seen, [true, false]);
     });
