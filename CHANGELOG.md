@@ -2,13 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+- Add the Windows example and the documentation
+
+Test plugins beside a sampler on the audio device
+Say what a VST3 in the process of the app means for it
+
 ### Changed
 
 - Host VST3 instruments on Windows
-
-List what the folders of VST3 hold; a helper process reads each module once
-Play a plugin in the process of the app with its state and its parameters
-Show its surface in a window of its own
 
 ## 0.1.1 - 2026-12-26
 

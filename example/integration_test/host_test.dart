@@ -12,8 +12,14 @@
 //   flutter test integration_test -d macos
 //   node ../scripts/test-unit.js --unregister
 //
-// or in a simulator: --simulator=<id>, -d <id>, --erase=<id>. The output is
-// faded out, so nothing is heard; the graph renders on.
+// or in a simulator: --simulator=<id>, -d <id>, --erase=<id>. On Windows it
+// hosts the module of ../test/vst3 and opens no other:
+//
+//   node ../scripts/test-vst3.js
+//   flutter test integration_test -d windows --dart-define=AUD_TEST_VST3=<the
+//     folder it prints>
+//
+// The output is faded out, so nothing is heard; the graph renders on.
 
 import 'dart:ffi';
 import 'dart:io';
@@ -27,9 +33,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import '../../test/helpers/test_plugins.dart';
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  const testId = 'aumu:test:AudT';
+  const modules = String.fromEnvironment('AUD_TEST_VST3');
+  final windows = Platform.isWindows;
   // The clock of a simulator is no measure for a block.
   final measures = !Platform.environment.containsKey('SIMULATOR_UDID');
 
@@ -47,10 +56,19 @@ void main() {
       Future<void>.delayed(Duration(milliseconds: milliseconds));
 
   setUpAll(() async {
-    final all = await AudPluginCatalog.instance.instruments();
+    if (windows) useVst3Folders([Directory('$modules/good')]);
+    // Windows holds a program for ten seconds that it has never seen, so the
+    // list may be complete only after a change of it.
+    final catalog = AudPluginCatalog.instance;
+    final watch = Stopwatch()..start();
+    var all = await catalog.instruments();
+    while (windows && all.isEmpty && watch.elapsed.inSeconds < 60) {
+      await pause(200);
+      all = await catalog.instruments();
+    }
     info = all.firstWhere(
-      (i) => i.id == testId,
-      orElse: () => fail('Register the test unit first; $all'),
+      (i) => i.id == TestUnit.id,
+      orElse: () => fail('Register or build the test unit first; $all'),
     );
   });
 
@@ -82,7 +100,8 @@ void main() {
       return group != nullptr;
     });
     addTearDown(() => AudAudioHostPackage.setWorkgroup(nullptr));
-    expect(joined, isTrue);
+    // Windows has no workgroups.
+    expect(joined, !windows);
     // The sampler reads its samples on a worker.
     await pause(500);
     graph.sendEvent(sampler, note(60));
@@ -174,7 +193,8 @@ void main() {
       });
       // A unit that sleeps is not to meet the next test.
       await pause(fault == 2 ? 2000 : 0);
-    });
+      // On Windows a plugin that ends takes the app along.
+    }, skip: windows && error == AudPluginError.ended);
   }
 
   testWidgets('a device that opens anew tells it by its start', (_) async {
@@ -223,10 +243,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Test Unit: ready, latency 64 frames'), findsOneWidget);
     await tester.press(find.byKey(const Key('key-64')));
-    app.key(1, down: true);
+    // On Windows it only hangs, see above.
+    app.key(windows ? 2 : 1, down: true);
     await failureOf(app.plugin!, Stopwatch());
     await tester.pumpAndSettle();
-    expect(find.text('The plugin ended.'), findsOneWidget);
+    expect(
+      find.text(windows ? 'The plugin does not answer.' : 'The plugin ended.'),
+      findsOneWidget,
+    );
     await tester.tap(find.text('Try again'));
     await app.plugin!.ready;
     await tester.pumpAndSettle();
