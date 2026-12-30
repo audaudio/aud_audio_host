@@ -11,18 +11,32 @@
 #ifndef AUD_HOST_FAKE_UNIT_HPP
 #define AUD_HOST_FAKE_UNIT_HPP
 
+#if defined(_WIN32)
+// clang-format off
+#include "aud_host_windows.hpp"
+#include <avrt.h>
+// clang-format on
+#else
 #include <mach/mach.h>
 #include <mach/mach_time.h>
 #include <mach/thread_policy.h>
 #include <pthread.h>
 #include <unistd.h>
+#endif
 
 #include <atomic>
+#include <chrono>
 #include <mutex>
 #include <thread>
 #include <vector>
 
 #include "aud_host_core.hpp"
+
+#if defined(_WIN32)
+inline void usleep(uint32_t microseconds) {
+  std::this_thread::sleep_for(std::chrono::microseconds(microseconds));
+}
+#endif
 
 namespace aud_host {
 
@@ -47,7 +61,7 @@ struct FakeUnit : Unit {
     while (nowNs() < end) {
     }
     const int64_t sleep = sleepNs.exchange(0);
-    if (sleep > 0) usleep(static_cast<useconds_t>(sleep / 1000));
+    if (sleep > 0) usleep(static_cast<uint32_t>(sleep / 1000));
     for (uint32_t i = 0; i < frames; ++i) left[i] = right[i] = level.load();
     renders.fetch_add(1);
     return answer.load();
@@ -82,6 +96,10 @@ bool eventually(Done done, double seconds = 3) {
 template <typename Body>
 void onAudioThread(int64_t blockNs, Body body) {
   std::thread([&] {
+#if defined(_WIN32)
+    DWORD task = 0;
+    AvSetMmThreadCharacteristicsW(L"Pro Audio", &task);
+#else
     mach_timebase_info_data_t t;
     mach_timebase_info(&t);
     const auto ticks = static_cast<uint32_t>(blockNs * t.denom / t.numer);
@@ -90,6 +108,7 @@ void onAudioThread(int64_t blockNs, Body body) {
                       THREAD_TIME_CONSTRAINT_POLICY,
                       reinterpret_cast<thread_policy_t>(&policy),
                       THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+#endif
     body();
   }).join();
 }

@@ -6,12 +6,14 @@
 
 #include "aud_host_core.hpp"
 
+#if !defined(_WIN32)
 #include <mach/mach.h>
 #include <mach/mach_time.h>
 #include <mach/semaphore.h>
 #include <mach/thread_policy.h>
 #include <pthread.h>
 #include <stdlib.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -34,6 +36,7 @@ struct Registry {
   }
 };
 
+#if !defined(_WIN32)
 mach_timebase_info_data_t timebase() {
   mach_timebase_info_data_t info;
   mach_timebase_info(&info);
@@ -41,6 +44,7 @@ mach_timebase_info_data_t timebase() {
 }
 
 const mach_timebase_info_data_t kTimebase = timebase();
+#endif
 
 // The block that warms a unit up.
 constexpr uint32_t kWarmUpFrames = 128;
@@ -50,6 +54,9 @@ constexpr int64_t kPingNs = 400'000'000;
 
 }  // namespace
 
+// The clock, the semaphore and the number for Windows are in
+// windows/aud_host_core_win.cpp.
+#if !defined(_WIN32)
 int64_t nowNs() {
   return static_cast<int64_t>(
       static_cast<__uint128_t>(mach_absolute_time()) * kTimebase.numer /
@@ -83,6 +90,7 @@ Core::Core() {
     number_ >>= 1;  // fits a signed integer
   } while (number_ == 0);
 }
+#endif
 
 std::shared_ptr<Core> Core::create() {
   std::shared_ptr<Core> core(new Core());
@@ -178,6 +186,13 @@ void Core::check(int64_t now) {
   }
 }
 
+void Core::ping() {
+  if (ping_.load(std::memory_order_acquire)) return;
+  pingedAt_.store(nowNs(), std::memory_order_relaxed);
+  ping_.store(true, std::memory_order_release);
+  wake_.post();
+}
+
 void Core::fail(Failure failure) {
   Failure none = Failure::none;
   if (!failure_.compare_exchange_strong(none, failure)) return;
@@ -234,7 +249,9 @@ Core::Block Core::await(int64_t deadlineNs) {
 // The thread
 
 void Core::run() {
+#if !defined(_WIN32)
   pthread_setname_np("aud.host.plugin");
+#endif
   WorkgroupMember workgroup;
   while (true) {
     wake_.wait();
@@ -315,11 +332,14 @@ void Core::renderBlock() {
   }
   block.inTime = true;
   result_ = block;
+  // A ping that waited behind this block counts from now on.
+  pingedAt_.store(nowNs(), std::memory_order_relaxed);
   done_.fetch_add(1, std::memory_order_release);
   ready_.post();
   if (gone) fail(Failure::ended);
 }
 
+#if !defined(_WIN32)
 // Tells the scheduler how often the thread runs and how long it may take.
 void Core::followClock(uint32_t frames) {
   if (frames == clockFrames_) return;
@@ -336,5 +356,6 @@ void Core::followClock(uint32_t frames) {
                     reinterpret_cast<thread_policy_t>(&policy),
                     THREAD_TIME_CONSTRAINT_POLICY_COUNT);
 }
+#endif
 
 }  // namespace aud_host

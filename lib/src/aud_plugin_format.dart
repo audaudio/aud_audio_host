@@ -15,6 +15,7 @@ enum AudPluginFormat {
   /// process of its own.
   auv3,
 
-  /// A VST3. Named for documents of Windows; this version hosts none.
+  /// A VST3; on Windows only. It runs in the process of the app, so one that
+  /// crashes ends the app.
   vst3,
 }

@@ -8,11 +8,16 @@
 // that the system runs them together with the audio thread, by the same
 // deadline. Without it a block with several plugins takes up to twice as
 // long.
+//
+// Windows has no workgroups. There a thread follows by asking the scheduler for
+// the class "Pro Audio", the one of the audio thread.
 
 #ifndef AUD_HOST_WORKGROUP_HPP
 #define AUD_HOST_WORKGROUP_HPP
 
+#if !defined(_WIN32)
 #include <os/workgroup.h>
+#endif
 
 #include <atomic>
 #include <cstdint>
@@ -38,9 +43,14 @@ class WorkgroupMember {
   bool joined() const { return group_ != nullptr; }
 
  private:
+#if defined(_WIN32)
+  bool asked_ = false;
+  void* group_ = nullptr;
+#else
   uint64_t version_ = 0;
   void* group_ = nullptr;
   os_workgroup_join_token_s token_{};
+#endif
 };
 
 }  // namespace aud_host

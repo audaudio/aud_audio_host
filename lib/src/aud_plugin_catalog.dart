@@ -15,17 +15,24 @@ abstract interface class AudPluginCatalog {
   /// The catalog of the device.
   static AudPluginCatalog get instance => platform.catalog;
 
-  /// Whether plugins can be hosted here: on iPhone, iPad and Mac. Elsewhere
-  /// the list is empty.
+  /// Whether plugins can be hosted here: on iPhone, iPad, Mac and Windows.
+  /// Elsewhere the list is empty.
   bool get isSupported;
 
-  /// The installed instruments. None of them is opened.
+  /// The installed instruments. None of them is opened in the app.
+  ///
+  /// Windows keeps no list of them. A small program beside the app opens each
+  /// VST3 module once and looks what is in it, which takes a while the first
+  /// time. The answer waits for that, but for a module that does not come back
+  /// 10 seconds at most: [changes] tells when it turns up later. One that
+  /// cannot be read is left out until it changes.
   ///
   /// An iPhone and an iPad list an AUv3 only to an app with the entitlement
   /// `inter-app-audio`; the simulator does not ask for it.
   ///
-  /// - [rescan] asks the system again; without it an earlier answer counts
-  ///   until a plugin is installed or removed
+  /// - [rescan] asks the system again, on Windows it looks through the folders
+  ///   of VST3; without it an earlier answer counts until a plugin is
+  ///   installed or removed
   Future<List<AudPluginInfo>> instruments({bool rescan = false});
 
   /// Tells that a plugin was installed or removed.

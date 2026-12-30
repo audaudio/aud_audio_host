@@ -153,6 +153,23 @@ AUD_TEST(a_unit_nobody_renders_is_asked_whether_it_is_there) {
   }, 1));
 }
 
+AUD_TEST(a_ping_wakes_a_unit_that_nobody_renders) {
+  Rig rig;
+  const int before = rig.unit->pings;
+  rig.core->ping();
+  AUD_CHECK(eventually([&] { return rig.unit->pings == before + 1; }, 0.2));
+  // One that waits behind a long block is no hang once the block is done.
+  rig.unit->sleepNs = 400 * kMs;
+  rig.core->midi().clear();
+  rig.core->ask(128, true);
+  rig.core->ping();
+  usleep(300'000);
+  AUD_CHECK(rig.core->await(nowNs() + 2000 * kMs).inTime);
+  rig.core->check(nowNs() + 450 * kMs);
+  AUD_CHECK(eventually([&] { return rig.unit->pings == before + 2; }, 0.2));
+  AUD_CHECK(rig.failure == 0);
+}
+
 AUD_TEST(another_format_silences_until_its_unit_is_there) {
   Rig rig;
   AUD_CHECK(rig.formats == 1);
@@ -226,8 +243,6 @@ AUD_TEST(a_thread_follows_the_workgroup) {
     // Without a device there is none, which is no error.
     WorkgroupMember member;
     member.follow();
-    os_workgroup_interval_t own = nullptr;
-    (void)own;
     const bool before = member.joined();
     setWorkgroup(nullptr);
     member.follow();

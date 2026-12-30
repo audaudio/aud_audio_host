@@ -19,16 +19,29 @@ import 'dart:ffi' as ffi;
 @ffi.Native<ffi.Int32 Function(ffi.Pointer<core.AudHostApi>)>()
 external int aud_audio_host_register(ffi.Pointer<core.AudHostApi> host);
 
-/// The installed instruments as a JSON list; opens none of them.
+/// The installed instruments that are known by now, as a JSON list; opens none
+/// of them.
 @ffi.Native<ffi.Void Function(ffi.Pointer<AudHostBytes>)>()
 external void aud_host_catalog(ffi.Pointer<AudHostBytes> out);
 
-/// Hears when a plugin is installed or removed; NULL ends it.
+/// Hears when a plugin is installed or removed, and when the list is complete;
+/// NULL ends it.
 @ffi.Native<ffi.Void Function(AudHostListener, ffi.Pointer<ffi.Void>)>()
 external void aud_host_catalog_listen(
   AudHostListener listener,
   ffi.Pointer<ffi.Void> user,
 );
+
+/// Whether that list is complete. Apple's systems keep one, so it always is
+/// there. Windows has none: a first look through the folders of VST3 starts
+/// with this call and tells of its end by AUD_HOST_EVENT_CATALOG_READY.
+@ffi.Native<ffi.Int32 Function()>()
+external int aud_host_catalog_ready();
+
+/// Looks through the folders of VST3 again and tells of the end in the same
+/// way. Windows tells of most changes by itself. Elsewhere nothing happens.
+@ffi.Native<ffi.Void Function()>()
+external void aud_host_catalog_scan();
 
 @ffi.Native<ffi.Void Function(ffi.Pointer<AudHostBytes>)>()
 external void aud_host_free_bytes(ffi.Pointer<AudHostBytes> bytes);
@@ -194,6 +207,16 @@ external void aud_host_plugin_take_changes(
   ffi.Pointer<AudHostBytes> out,
 );
 
+/// Looks for VST3 modules in `folders`, one per line in UTF-8, and keeps what
+/// was found in the file `cache`, or nowhere for NULL. NULL for `folders` goes
+/// back to those of Windows. For tests, which must not open what is installed.
+/// Elsewhere nothing happens.
+@ffi.Native<ffi.Void Function(ffi.Pointer<ffi.Char>, ffi.Pointer<ffi.Char>)>()
+external void aud_host_set_catalog_places(
+  ffi.Pointer<ffi.Char> folders,
+  ffi.Pointer<ffi.Char> cache,
+);
+
 /// Names the workgroup of the audio device that plays (os_workgroup_t); the
 /// threads of the plugins join it. NULL goes back to the default output of a
 /// Mac, and to none on iOS. Every device has its own.
@@ -223,6 +246,8 @@ const int AUD_HOST_ERROR_SURFACE = 9;
 const int AUD_HOST_EVENT_ANSWER = 2;
 
 const int AUD_HOST_EVENT_CATALOG = 6;
+
+const int AUD_HOST_EVENT_CATALOG_READY = 8;
 
 const int AUD_HOST_EVENT_PARAMS = 4;
 

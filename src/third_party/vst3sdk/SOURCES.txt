@@ -1,0 +1,9 @@
+pluginterfaces/base/coreiids.cpp
+pluginterfaces/base/funknown.cpp
+public.sdk/source/common/commoniids.cpp
+public.sdk/source/common/commonstringconvert.cpp
+public.sdk/source/vst/hosting/eventlist.cpp
+public.sdk/source/vst/hosting/hostclasses.cpp
+public.sdk/source/vst/hosting/pluginterfacesupport.cpp
+public.sdk/source/vst/utility/stringconvert.cpp
+public.sdk/source/vst/vstinitiids.cpp

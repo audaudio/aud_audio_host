@@ -14,14 +14,16 @@ import 'aud_plugin_catalog.dart';
 import 'aud_plugin_info.dart';
 
 // #############################################################################
-/// The catalog over the registry of iOS and macOS. The native side has one
-/// listener, so all instances share it and what it keeps up to date.
+/// The catalog over the registry of iOS and macOS, and over the folders of VST3
+/// on Windows. The native side has one listener, so all instances share it and
+/// what it keeps up to date.
 class AudPluginCatalogFfi implements AudPluginCatalog {
   static List<AudPluginInfo>? _known;
   static final StreamController<void> _changes = StreamController.broadcast(
     onListen: _watch,
   );
   static NativeCallable<bindings.AudHostListenerFunction>? _listener;
+  static Completer<void>? _complete;
 
   @override
   bool get isSupported => true;
@@ -29,7 +31,14 @@ class AudPluginCatalogFfi implements AudPluginCatalog {
   @override
   Future<List<AudPluginInfo>> instruments({bool rescan = false}) async {
     _watch();
-    if (rescan) _known = null;
+    if (rescan) {
+      _known = null;
+      bindings.aud_host_catalog_scan();
+    }
+    // Asked again after every wait: another scan may have begun.
+    while (_known == null && bindings.aud_host_catalog_ready() == 0) {
+      await _becomeComplete();
+    }
     return _known ??= _read();
   }
 
@@ -47,9 +56,18 @@ class AudPluginCatalogFfi implements AudPluginCatalog {
     bindings.aud_host_catalog_listen(listener.nativeFunction, nullptr);
   }
 
-  static void _changed(Pointer<Void> _, int _, int _) {
+  static void _changed(Pointer<Void> _, int event, int _) {
     _known = null;
-    _changes.add(null);
+    if (event == bindings.AUD_HOST_EVENT_CATALOG) return _changes.add(null);
+    _listener!.keepIsolateAlive = false;
+    _complete?.complete();
+    _complete = null;
+  }
+
+  // Whoever waits for the list keeps the isolate alive.
+  static Future<void> _becomeComplete() {
+    _listener!.keepIsolateAlive = true;
+    return (_complete ??= Completer()).future;
   }
 
   static List<AudPluginInfo> _read() => [
