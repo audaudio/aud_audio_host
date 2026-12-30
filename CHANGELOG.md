@@ -1,13 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 - 2026-12-30
 
 ### Added
 
 - Add the Windows example and the documentation
-
-Test plugins beside a sampler on the audio device
-Say what a VST3 in the process of the app means for it
 
 ### Changed
 
