@@ -14,7 +14,7 @@ void main() {
     test('instance knows whether plugins can be hosted', () {
       expect(
         AudPluginCatalog.instance.isSupported,
-        Platform.isMacOS || Platform.isIOS,
+        Platform.isMacOS || Platform.isIOS || Platform.isWindows,
       );
       expect(AudPluginCatalog.instance, same(AudPluginCatalog.instance));
     });

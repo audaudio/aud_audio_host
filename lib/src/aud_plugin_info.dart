@@ -52,7 +52,8 @@ class AudPluginInfo {
   final AudPluginFormat format;
 
   /// The id, the same on every device and after every update of the plugin:
-  /// type, subtype and maker of an audio unit, e.g. `aumu:abcd:Exmp`.
+  /// type, subtype and maker of an audio unit, e.g. `aumu:abcd:Exmp`, or the
+  /// 32 hexadecimal digits of the class of a VST3.
   final String id;
 
   /// The name of the plugin.
@@ -66,7 +67,7 @@ class AudPluginInfo {
 
   /// Whether the plugin is not marked as safe for the sandbox: before the
   /// first of them macOS asks the person, once per app, if the app runs in
-  /// the sandbox. An app may announce that.
+  /// the sandbox. An app may announce that. Always false for a VST3.
   final bool warns;
 
   // ...........................................................................

@@ -10,7 +10,11 @@ import 'package:aud_audio_host/src/aud_hosted_plugin_ffi.dart';
 import 'package:aud_audio_host/src/aud_hosted_plugin_native.dart';
 import 'package:test/test.dart';
 
+import 'helpers/test_plugins.dart';
+
 void main() {
+  setUpAll(useVst3Folders);
+
   group('createPlugin()', () {
     late AudGraph graph;
     setUp(() => graph = AudGraph(listen: false));

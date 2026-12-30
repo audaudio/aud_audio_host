@@ -12,9 +12,9 @@ import 'package:test/test.dart';
 
 void main() {
   group('catalogFor()', () {
-    test('gives the registry on Apple platforms and nothing elsewhere', () {
-      expect(catalogFor(apple: true), isA<AudPluginCatalogFfi>());
-      expect(catalogFor(apple: false), isA<AudPluginCatalogNone>());
+    test('gives the list of the device where plugins can be hosted', () {
+      expect(catalogFor(hosts: true), isA<AudPluginCatalogFfi>());
+      expect(catalogFor(hosts: false), isA<AudPluginCatalogNone>());
     });
   });
 }

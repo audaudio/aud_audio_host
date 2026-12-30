@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0 - 2026-12-30
+
+### Added
+
+- Add the Windows example and the documentation
+
+### Changed
+
+- Host VST3 instruments on Windows
+
 ## 0.1.1 - 2026-12-26
 
 ### Changed

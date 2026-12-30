@@ -8,7 +8,9 @@
 // AUD_CHECK records a failure with its location, AUD_CHECK_MSG with a
 // message of the test's own, the runner prints the summary and returns
 // the failure count. AUD_TEST_FILTER in the
-// environment runs only the tests whose name contains it.
+// environment runs only the tests whose name contains it, AUD_TEST_FILE the
+// tests of the files whose name contains it, or of all others when it starts
+// with a minus.
 
 #ifndef AUD_TEST_HPP
 #define AUD_TEST_HPP
@@ -24,6 +26,7 @@ namespace aud_test {
 
 struct Test {
   std::string name;
+  std::string file;
   std::function<void()> body;
 };
 
@@ -49,8 +52,8 @@ inline std::function<void()>& afterEach() {
 }
 
 struct Registrar {
-  Registrar(const char* name, std::function<void()> body) {
-    tests().push_back({name, std::move(body)});
+  Registrar(const char* name, const char* file, std::function<void()> body) {
+    tests().push_back({name, file, std::move(body)});
   }
 };
 
@@ -68,14 +71,22 @@ inline bool isNear(double a, double b, double tolerance, const char* file,
   return false;
 }
 
+inline bool isWanted(const Test& test) {
+  const char* name = std::getenv("AUD_TEST_FILTER");
+  const char* file = std::getenv("AUD_TEST_FILE");
+  if (name != nullptr && test.name.find(name) == std::string::npos) {
+    return false;
+  }
+  if (file == nullptr) return true;
+  const bool others = file[0] == '-';
+  return (test.file.find(file + others) == std::string::npos) == others;
+}
+
 inline int run() {
-  const char* filter = std::getenv("AUD_TEST_FILTER");
   int passed = 0;
   size_t ran = 0;
   for (const Test& test : tests()) {
-    if (filter != nullptr && test.name.find(filter) == std::string::npos) {
-      continue;
-    }
+    if (!isWanted(test)) continue;
     ran += 1;
     const int before = failures();
     currentTest() = test.name.c_str();
@@ -96,7 +107,7 @@ inline int run() {
 
 #define AUD_TEST(name)                                             \
   static void aud_test_##name();                                   \
-  static aud_test::Registrar aud_registrar_##name(#name,           \
+  static aud_test::Registrar aud_registrar_##name(#name, __FILE__, \
                                                   aud_test_##name); \
   static void aud_test_##name()
 

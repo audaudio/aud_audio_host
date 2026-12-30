@@ -53,6 +53,12 @@ void aud_host_catalog(AudHostBytes* out) {
   }
 }
 
+int32_t aud_host_catalog_ready(void) { return 1; }
+
+void aud_host_catalog_scan(void) {}
+
+void aud_host_set_catalog_places(const char*, const char*) {}
+
 void aud_host_catalog_listen(AudHostListener listener, void* user) {
   @autoreleasepool {
     // The lock lets the call return only after a listener that runs.

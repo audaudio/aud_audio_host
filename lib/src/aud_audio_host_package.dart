@@ -15,8 +15,8 @@ import 'aud_audio_host_bindings_generated.dart' as bindings;
 /// The native side of the package. An `AudHostedPlugin` registers the node by
 /// itself; an app that loads a document with such a node does it before.
 ///
-/// Only on iOS and macOS: other platforms have no native library of this
-/// package.
+/// Only on iOS, macOS and Windows: other platforms have no native library of
+/// this package.
 abstract final class AudAudioHostPackage {
   /// The name of the package, e.g. for an engine's package list.
   static const String name = 'aud_audio_host';
@@ -48,6 +48,8 @@ abstract final class AudAudioHostPackage {
   /// the one of its output unit (`kAudioOutputUnitProperty_OSWorkgroup`);
   /// [nullptr] goes back. Every device has its own: name it again whenever the
   /// app plays on another one, also when the format stays.
+  ///
+  /// Windows has no workgroups, and nothing happens there.
   static void setWorkgroup(Pointer<Void> workgroup) =>
       bindings.aud_host_set_workgroup(workgroup);
 }

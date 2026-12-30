@@ -68,7 +68,12 @@ class Semaphore {
   void waitUntil(int64_t timeNs);  // [realtime]
 
  private:
+#if defined(_WIN32)
+  void* handle_ = nullptr;
+  void* timer_ = nullptr;  // ends a wait more exactly than its limit would
+#else
   uint32_t handle_ = 0;
+#endif
 };
 
 class Core : public std::enable_shared_from_this<Core> {
@@ -104,6 +109,9 @@ class Core : public std::enable_shared_from_this<Core> {
   // Whether the unit hangs, and whether one that nobody renders is still
   // there; called a few times per second.
   void check(int64_t now);
+  // Lets the thread call Unit::alive() at once, also while nobody renders the
+  // unit.
+  void ping();
   // Gives the unit up.
   void fail(Failure failure);
   Failure failure() const { return failure_.load(std::memory_order_acquire); }

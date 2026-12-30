@@ -4,11 +4,11 @@
 // Use of this source code is governed by terms that can be
 // found in the LICENSE file in the root of this package.
 
-// The host with a real plugin, the instrument of test/unit. It is registered
-// with this Mac for as long as this file runs. All plugins of one kind share a
-// process, so everything that loads it lies in this file, where one test runs
-// after the other.
-@TestOn('mac-os')
+// The host with a real plugin, the instrument made for the tests. It is
+// installed for as long as this file runs. All plugins of one kind share a
+// process on a Mac, and a thread on Windows, so everything that loads it lies
+// in this file, where one test runs after the other.
+@TestOn('mac-os || windows')
 @Timeout(Duration(minutes: 2))
 library;
 
@@ -24,33 +24,22 @@ import 'package:aud_audio_host/src/aud_plugin_catalog_ffi.dart';
 import 'package:aud_audio_io/aud_audio_io_ffi.dart';
 import 'package:test/test.dart';
 
+import 'helpers/test_plugins.dart';
+
 void main() {
-  const testId = 'aumu:test:AudT';
-  const surfaceButton = 'g12.p9';
+  final surfaceButton = TestUnit.param(129);
   final catalog = AudPluginCatalog.instance;
+  final windows = Platform.isWindows;
   late AudPluginInfo info;
-
-  Future<String> node(List<String> args) async {
-    // Every native test runs, whatever filter the shell set.
-    final result = await Process.run(
-      'node',
-      args,
-      environment: {'AUD_TEST_FILTER': ''},
-    );
-    final output = '${result.stdout}\n${result.stderr}';
-    if (result.exitCode != 0) fail(output);
-    return output;
-  }
-
-  Future<void> register(bool on) =>
-      node(['scripts/test-unit.js', on ? '--register' : '--unregister']);
 
   Future<AudPluginInfo?> find(String id) async =>
       (await catalog.instruments()).where((i) => i.id == id).firstOrNull;
 
-  // The system tells of a change some time after it.
+  // The system tells of a change some time after it. Windows holds every
+  // program for ten seconds that it has never seen: the helper that reads the
+  // module, and the module.
   Future<AudPluginInfo?> become(String id, {required bool listed}) async {
-    for (var i = 0; i < 100; i++) {
+    for (var i = 0; i < (windows ? 600 : 100); i++) {
       final found = await find(id);
       if ((found != null) == listed) return found;
       await Future<void>.delayed(const Duration(milliseconds: 100));
@@ -59,10 +48,10 @@ void main() {
   }
 
   setUpAll(() async {
-    await register(true);
-    info = (await become(testId, listed: true))!;
+    await TestUnit.install();
+    info = (await become(TestUnit.id, listed: true))!;
   });
-  tearDownAll(() => register(false));
+  tearDownAll(TestUnit.remove);
 
   // A running graph; rendered by hand unless a test starts a clock.
   AudGraphFfi createGraph() {
@@ -125,19 +114,27 @@ void main() {
     });
   }
 
+  // The test unit of the Mac names no unit and words it.
+  String words(AudPluginParam param) => '${param.text} ${param.unit}'.trim();
+
   Matcher throwsError(AudPluginError error) =>
       throwsA(isA<AudPluginException>().having((e) => e.error, 'error', error));
 
   // ...........................................................................
   group('AudPluginCatalogFfi', () {
     test('lists the installed instruments without opening one', () async {
-      expect(info.format, AudPluginFormat.auv3);
+      expect(
+        info.format,
+        windows ? AudPluginFormat.vst3 : AudPluginFormat.auv3,
+      );
       expect(info.name, 'Test Unit');
       expect(info.maker, 'audaudio');
       expect(info.version, isNotEmpty);
       expect(info.warns, isFalse);
 
       final all = await catalog.instruments();
+      expect({for (final i in all) i.id}, hasLength(all.length));
+      if (windows) return expect(all, hasLength(2));
       final sampler = all.singleWhere((i) => i.id == 'aumu:samp:appl');
       expect(sampler.format, AudPluginFormat.auv2);
       expect(sampler.warns, isFalse);
@@ -146,7 +143,6 @@ void main() {
         all.where((i) => i.warns).map((i) => i.format),
         everyElement(AudPluginFormat.auv2),
       );
-      expect({for (final i in all) i.id}, hasLength(all.length));
     });
 
     test('gives the same ids to another catalog', () async {
@@ -158,12 +154,30 @@ void main() {
       final changes = <void>[];
       final listening = catalog.changes.listen(changes.add);
       addTearDown(listening.cancel);
-      await register(false);
-      await become(testId, listed: false);
+      var remove = TestUnit.remove;
+      var install = TestUnit.install;
+      if (windows) {
+        // A folder of its own, watched like those of the system.
+        final folder = Directory.systemTemp.createTempSync('aud_host_');
+        addTearDown(() async {
+          await TestUnit.install();
+          await catalog.instruments(rescan: true);
+          folder.deleteSync(recursive: true);
+        });
+        install = () => TestUnit.copyTo(folder);
+        remove = () async =>
+            folder.listSync().single.deleteSync(recursive: true);
+        await install();
+        useVst3Folders([folder]);
+        await catalog.instruments(rescan: true);
+        expect(changes, isEmpty);
+      }
+      await remove();
+      await become(TestUnit.id, listed: false);
       expect(changes, isNotEmpty);
       changes.clear();
-      await register(true);
-      expect(await become(testId, listed: true), info);
+      await install();
+      expect(await become(TestUnit.id, listed: true), info);
       expect(changes, isNotEmpty);
     });
   });
@@ -173,8 +187,10 @@ void main() {
     test('plays a note at its frame, as late as the plugin says', () async {
       final graph = createGraph();
       final plugin = create(graph);
-      expect(plugin.status, AudHostedPluginStatus.loading);
-      expect(plugin.latencyFrames, 0);
+      if (!windows) {
+        expect(plugin.status, AudHostedPluginStatus.loading);
+        expect(plugin.latencyFrames, 0);
+      }
       expect(plugin.error, isNull);
       // Silent, but there.
       expect(render(graph, 256), everyElement(0));
@@ -298,15 +314,15 @@ void main() {
       final all = pages.expand((p) => p).toList();
       expect({for (final p in all) p.id}, hasLength(130));
       expect(await plugin.page(3), isEmpty);
-      expect(all[1].id, 'g0.p1');
+      expect(all[1].id, TestUnit.param(1));
       expect(all[1].name, 'Group 1 value 2');
-      expect(all[1].text, '50 %');
+      expect(words(all[1]), '50 %');
       expect(all[1].position, 0.5);
 
-      await plugin.setParam('g0.p5', 0.25);
+      await plugin.setParam(TestUnit.param(5), 0.25);
       final set = (await plugin.page(0))[5];
       expect(set.position, 0.25);
-      expect(set.text, '25 %');
+      expect(words(set), '25 %');
       for (final id in ['g0.p77', 'nothing', '']) {
         await expectLater(
           plugin.setParam(id, 0),
@@ -315,7 +331,7 @@ void main() {
       }
       // The one that the plugin moves by itself, every second.
       final moved = await plugin.paramChanges
-          .firstWhere((p) => p.id == 'g0.p0')
+          .firstWhere((p) => p.id == TestUnit.param(0))
           .timeout(const Duration(seconds: 3));
       expect(moved.name, 'Group 1 value 1');
     });
@@ -330,9 +346,13 @@ void main() {
       await swapped.timeout(const Duration(seconds: 2));
       expect(await plugin.pageCount, 1);
       final page = await plugin.page(0);
-      expect(page.map((p) => p.id), ['other0', 'other1', 'other2']);
-      final moved = plugin.paramChanges.firstWhere((p) => p.id == 'other1');
-      await plugin.setParam('other0', 0.5);
+      expect(page.map((p) => p.id), [
+        for (var i = 0; i < 3; i++) TestUnit.other(i),
+      ]);
+      final moved = plugin.paramChanges.firstWhere(
+        (p) => p.id == TestUnit.other(1),
+      );
+      await plugin.setParam(TestUnit.other(0), 0.5);
       expect((await moved.timeout(const Duration(seconds: 2))).position, 0.5);
     });
 
@@ -354,7 +374,7 @@ void main() {
       final requests = [
         plugin.saveState(),
         plugin.page(0),
-        plugin.setParam('g0.p5', 1),
+        plugin.setParam(TestUnit.param(5), 1),
       ];
       await Future.wait([
         for (final request in requests)
@@ -365,6 +385,12 @@ void main() {
       expect(plugin.status, AudHostedPluginStatus.ready);
       expect(plugin.error, isNull);
       expect(plugin.lateBlocks, 0);
+      if (windows) {
+        // Nobody ends it there, so it answers again.
+        await Future<void>.delayed(const Duration(seconds: 4));
+        expect(await plugin.saveState(), hasLength(last.length));
+        return;
+      }
       // After 10 seconds in one call macOS ends it.
       await plugin.statusChanges
           .firstWhere((s) => s == AudHostedPluginStatus.failed)
@@ -376,7 +402,7 @@ void main() {
       await Future<void>.delayed(const Duration(seconds: 2));
     });
 
-    test('hears of a crash and starts anew with the last state', () async {
+    test('hears of a failure and starts anew with the last state', () async {
       final graph = createGraph();
       final plugin = create(graph);
       // One of the same kind that nobody renders goes along.
@@ -387,20 +413,24 @@ void main() {
       await announced;
       await Future<void>.delayed(const Duration(milliseconds: 1500));
 
+      // A crash takes both along on a Mac. On Windows it would end this test,
+      // so the plugin only hangs there, alone.
+      final reason = windows ? AudPluginError.hangs : AudPluginError.ended;
       final failures = Future.wait([
-        for (final p in [plugin, idle])
+        for (final p in [plugin, if (!windows) idle])
           p.statusChanges.firstWhere((s) => s == AudHostedPluginStatus.failed),
       ]);
       playLive(graph);
-      graph.sendEvent(plugin.node, note(1));
+      graph.sendEvent(plugin.node, note(windows ? 2 : 1));
       await failures.timeout(const Duration(seconds: 1));
-      expect(plugin.error!.error, AudPluginError.ended);
-      await expectLater(plugin.saveState(), throwsError(AudPluginError.ended));
+      expect(plugin.error!.error, reason);
+      await expectLater(plugin.saveState(), throwsError(reason));
+      if (windows) expect(idle.status, AudHostedPluginStatus.ready);
 
       final last = plugin.lastState!;
       await plugin.dispose();
       expect(plugin.lastState, last);
-      expect(plugin.error!.error, AudPluginError.ended);
+      expect(plugin.error!.error, reason);
 
       // The node stays where it is in the graph.
       final again = create(graph, state: last, node: plugin.node);
@@ -500,11 +530,13 @@ void main() {
   // the tests above.
   group('scripts/test-native.js', () {
     for (final (name, args, runs) in [
-      ('with both sanitizers', <String>[], 2),
-      ('with real plugins', ['--unit'], 1),
+      // A Mac runs the first ones with two sanitizers, Windows those of the
+      // catalog beside the others.
+      ('without a plugin', <String>[], windows ? 1 : 2),
+      ('with real plugins', ['--unit'], windows ? 2 : 1),
     ]) {
       test('runs the native tests $name', () async {
-        final output = await node(['scripts/test-native.js', ...args]);
+        final output = await runNode(['scripts/test-native.js', ...args]);
         expect(
           RegExp(r'[1-9]\d* of \d+ native tests passed, 0 checks failed')
               .allMatches(output),

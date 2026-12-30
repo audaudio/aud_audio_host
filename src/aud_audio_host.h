@@ -93,6 +93,9 @@ enum {
   // The plugin has another list of parameters; what was read of the one before
   // is void.
   AUD_HOST_EVENT_PARAM_LIST = 7,
+  // The list of the installed plugins is complete: the first look, or one that
+  // was asked for, is through.
+  AUD_HOST_EVENT_CATALOG_READY = 8,
 };
 
 // Called from any thread, one call at a time, never after the listener was
@@ -124,10 +127,28 @@ AUD_EXPORT void aud_host_set_workgroup(void* workgroup);
 // ............................................................................
 // The catalog
 
-// The installed instruments as a JSON list; opens none of them.
+// The installed instruments that are known by now, as a JSON list; opens none
+// of them.
 AUD_EXPORT void aud_host_catalog(AudHostBytes* out);
 
-// Hears when a plugin is installed or removed; NULL ends it.
+// Whether that list is complete. Apple's systems keep one, so it always is
+// there. Windows has none: a first look through the folders of VST3 starts
+// with this call and tells of its end by AUD_HOST_EVENT_CATALOG_READY.
+AUD_EXPORT int32_t aud_host_catalog_ready(void);
+
+// Looks through the folders of VST3 again and tells of the end in the same
+// way. Windows tells of most changes by itself. Elsewhere nothing happens.
+AUD_EXPORT void aud_host_catalog_scan(void);
+
+// Looks for VST3 modules in `folders`, one per line in UTF-8, and keeps what
+// was found in the file `cache`, or nowhere for NULL. NULL for `folders` goes
+// back to those of Windows. For tests, which must not open what is installed.
+// Elsewhere nothing happens.
+AUD_EXPORT void aud_host_set_catalog_places(const char* folders,
+                                            const char* cache);
+
+// Hears when a plugin is installed or removed, and when the list is complete;
+// NULL ends it.
 AUD_EXPORT void aud_host_catalog_listen(AudHostListener listener, void* user);
 
 // ............................................................................

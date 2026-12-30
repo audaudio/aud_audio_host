@@ -11,7 +11,11 @@ import 'package:aud_audio_host/src/aud_audio_host_bindings_generated.dart';
 import 'package:aud_audio_host/src/aud_host_bytes.dart';
 import 'package:test/test.dart';
 
+import 'helpers/test_plugins.dart';
+
 void main() {
+  setUpAll(useVst3Folders);
+
   group('takeHostBytes()', () {
     test('copies what the native side answers', () {
       final answer = takeHostBytes(aud_host_catalog);

@@ -12,9 +12,9 @@ import 'aud_plugin_catalog_stub.dart' show AudPluginCatalogNone;
 
 /// The catalog of a platform with `dart:ffi`.
 final AudPluginCatalog catalog = catalogFor(
-  apple: Platform.isMacOS || Platform.isIOS,
+  hosts: Platform.isMacOS || Platform.isIOS || Platform.isWindows,
 );
 
-/// The catalog of a platform that is an [apple] one or not.
-AudPluginCatalog catalogFor({required bool apple}) =>
-    apple ? AudPluginCatalogFfi() : const AudPluginCatalogNone();
+/// The catalog of a platform that [hosts] plugins or not.
+AudPluginCatalog catalogFor({required bool hosts}) =>
+    hosts ? AudPluginCatalogFfi() : const AudPluginCatalogNone();

@@ -8,7 +8,11 @@ import 'package:aud_audio_graph/aud_audio_graph.dart';
 import 'package:aud_audio_host/aud_audio_host.dart';
 import 'package:test/test.dart';
 
+import 'helpers/test_plugins.dart';
+
 void main() {
+  setUpAll(useVst3Folders);
+
   // What a plugin does once it is there: aud_hosted_plugin_ffi_test.dart.
   group('AudHostedPlugin.create()', () {
     test('gives a node with the name at once', () async {
