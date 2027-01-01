@@ -37,7 +37,8 @@ class AudPluginCatalogFfi implements AudPluginCatalog {
     }
     // Asked again after every wait: another scan may have begun.
     while (_known == null && bindings.aud_host_catalog_ready() == 0) {
-      await _becomeComplete();
+      // Windows only, as below, and run by the tests there.
+      await _becomeComplete(); // coverage:ignore-line
     }
     return _known ??= _read();
   }
@@ -59,6 +60,8 @@ class AudPluginCatalogFfi implements AudPluginCatalog {
   static void _changed(Pointer<Void> _, int event, int _) {
     _known = null;
     if (event == bindings.AUD_HOST_EVENT_CATALOG) return _changes.add(null);
+    // A list may be incomplete on Windows only; Apple's systems keep one.
+    // coverage:ignore-start
     _listener!.keepIsolateAlive = false;
     _complete?.complete();
     _complete = null;
@@ -69,6 +72,7 @@ class AudPluginCatalogFfi implements AudPluginCatalog {
     _listener!.keepIsolateAlive = true;
     return (_complete ??= Completer()).future;
   }
+  // coverage:ignore-end
 
   static List<AudPluginInfo> _read() => [
     for (final entry in jsonDecode(

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1 - 2027-01-01
+
+### Changed
+
+- Make the checks pass reliably on a Mac
+
 ## 0.2.0 - 2026-12-30
 
 ### Added
