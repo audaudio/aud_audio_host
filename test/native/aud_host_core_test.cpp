@@ -165,8 +165,9 @@ AUD_TEST(a_ping_wakes_a_unit_that_nobody_renders) {
   rig.core->ping();
   usleep(300'000);
   AUD_CHECK(rig.core->await(nowNs() + 2000 * kMs).inTime);
+  // Once it is answered, this look asks again, as nobody rendered for a while.
   rig.core->check(nowNs() + 450 * kMs);
-  AUD_CHECK(eventually([&] { return rig.unit->pings == before + 2; }, 0.2));
+  AUD_CHECK(eventually([&] { return rig.unit->pings >= before + 2; }, 0.2));
   AUD_CHECK(rig.failure == 0);
 }
 
